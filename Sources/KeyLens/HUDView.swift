@@ -197,7 +197,17 @@ struct HUDView: View {
 
     @ViewBuilder
     private func contentView(filteredGroups: [ShortcutGroup]) -> some View {
-        if state.shortcutGroups.isEmpty {
+        if state.isLoading && state.shortcutGroups.isEmpty {
+            VStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("단축키 불러오는 중...")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
+        } else if state.shortcutGroups.isEmpty {
             emptyStateView(
                 symbol: "command",
                 message: state.targetAppName.isEmpty
@@ -327,6 +337,11 @@ struct HUDView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
+            if state.isRefreshing && !state.shortcutGroups.isEmpty {
+                Text("갱신 중…")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

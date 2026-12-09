@@ -12,6 +12,8 @@ final class HUDState {
     var selectedItemID: UUID?
     var focusToken = 0
     var isAccessibilityTrusted = true
+    var isLoading = false
+    var isRefreshing = false
     var targetAppName = ""
     var targetAppIcon: NSImage?
     var hotKeyDisplay = HotKeyConfig.default.displayString
@@ -82,6 +84,9 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     private let state = HUDState()
     private let panel: KeyableHUDPanel
     private var axElementsByID: [UUID: AXUIElement] = [:]
+    private var cachedGroupsByPID: [pid_t: [ShortcutGroup]] = [:]
+    private var requestToken = 0
+    private var activeCollectionTask: Task<Void, Never>?
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
 
@@ -151,26 +156,42 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         let trusted = MenuShortcutReader.isAccessibilityTrusted
         let currentPID = ProcessInfo.processInfo.processIdentifier
 
+        requestToken += 1
+        let token = requestToken
+        activeCollectionTask?.cancel()
+        activeCollectionTask = nil
+
         state.searchText = ""
         state.requiredModifiers = []
         state.isAccessibilityTrusted = trusted
+        axElementsByID = [:]
 
+        var pidToRefresh: pid_t?
         if trusted, let targetApp, targetApp.processIdentifier != currentPID {
+            let pid = targetApp.processIdentifier
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetAppIcon = targetApp.icon
-            let result = MenuShortcutReader.readShortcuts(from: targetApp)
-            state.shortcutGroups = result.groups
-            axElementsByID = result.elementsByID
+            if let cachedGroups = cachedGroupsByPID[pid] {
+                state.shortcutGroups = cachedGroups
+                state.isLoading = false
+            } else {
+                state.shortcutGroups = []
+                state.isLoading = true
+            }
+            state.isRefreshing = true
+            pidToRefresh = pid
         } else if let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetAppIcon = targetApp.icon
             state.shortcutGroups = []
-            axElementsByID = [:]
+            state.isLoading = false
+            state.isRefreshing = false
         } else {
             state.targetAppName = ""
             state.targetAppIcon = nil
             state.shortcutGroups = []
-            axElementsByID = [:]
+            state.isLoading = false
+            state.isRefreshing = false
         }
         state.selectedItemID = nil
         state.syncSelection()
@@ -182,19 +203,59 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
             focusSearchField()
         }
         installEventMonitors()
+
+        if let pidToRefresh {
+            activeCollectionTask = Task.detached(priority: .userInitiated) { [weak self] in
+                let result = MenuShortcutReader.readShortcuts(forPID: pidToRefresh)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, self.requestToken == token, self.isVisible else {
+                        return
+                    }
+                    self.applyCollectionResult(result, forPID: pidToRefresh)
+                }
+            }
+        }
     }
 
     func close() {
+        requestToken += 1
+        activeCollectionTask?.cancel()
+        activeCollectionTask = nil
         removeEventMonitors()
         axElementsByID = [:]
+        state.isLoading = false
+        state.isRefreshing = false
         guard panel.isVisible else { return }
         panel.orderOut(nil)
     }
 
+    private func applyCollectionResult(_ result: MenuCollectionResult, forPID pid: pid_t) {
+        state.isLoading = false
+        state.isRefreshing = false
+        guard result.isComplete else { return }
+
+        let previousSelected = state.selectedItem.map { ($0.fullPath, $0.shortcut) }
+        cachedGroupsByPID[pid] = result.groups
+        state.shortcutGroups = result.groups
+        axElementsByID = result.elementsByID
+
+        if let previousSelected,
+           let matched = state.flatFilteredItems.first(where: {
+               $0.fullPath == previousSelected.0 && $0.shortcut == previousSelected.1
+           }) {
+            state.selectedItemID = matched.id
+        } else {
+            state.syncSelection()
+        }
+    }
+
     private func executeSelectedItem() {
-        guard let item = state.selectedItem,
-              item.isEnabled,
-              let element = axElementsByID[item.id] else {
+        guard let item = state.selectedItem, item.isEnabled else {
+            return
+        }
+        guard let element = axElementsByID[item.id] else {
+            NSSound.beep()
             return
         }
         close()
