@@ -10,9 +10,12 @@ final class HUDState {
     var availableOnly = false
     var requiredModifiers: ShortcutModifiers = []
     var showHiddenItems = false
+    var showKeyboardMap = false
+    var copyFeedbackMessage: String?
     var hiddenKeys: Set<String> = []
     var pinnedKeys: [String] = []
     var frequentKeys: [String] = []
+    var systemShortcuts: [ShortcutCombo: String] = [:]
     var selectedItemID: UUID?
     var focusToken = 0
     var isAccessibilityTrusted = true
@@ -119,6 +122,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     private var activeCollectionTask: Task<Void, Never>?
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
+    private var copyFeedbackWorkItem: DispatchWorkItem?
 
     override init() {
         let contentRect = NSRect(x: 0, y: 0, width: 760, height: 480)
@@ -201,6 +205,8 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         state.searchText = ""
         state.requiredModifiers = []
         state.showHiddenItems = false
+        state.showKeyboardMap = false
+        clearCopyFeedback()
         state.isAccessibilityTrusted = trusted
         axElementsByID = [:]
 
@@ -286,6 +292,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         activeCollectionTask?.cancel()
         activeCollectionTask = nil
         removeEventMonitors()
+        clearCopyFeedback()
         axElementsByID = [:]
         state.isLoading = false
         state.isRefreshing = false
@@ -303,6 +310,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         state.isLoading = false
         state.isRefreshing = false
         cachedSystemShortcuts = systemShortcuts
+        state.systemShortcuts = systemShortcuts
 
         if result.isComplete {
             cachedMenuGroupsByPID[pid] = result.groups
@@ -387,6 +395,40 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         return textView.hasMarkedText()
     }
 
+    private func hasSelectedTextInSearchField() -> Bool {
+        guard let textView = panel.firstResponder as? NSTextView else {
+            return false
+        }
+        return textView.selectedRange().length > 0
+    }
+
+    private func copyFilteredAsMarkdown() {
+        let markdown = MarkdownExporter.export(
+            appName: state.targetAppName,
+            groups: state.filteredGroups
+        )
+        guard !markdown.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(markdown, forType: .string)
+
+        copyFeedbackWorkItem?.cancel()
+        state.copyFeedbackMessage = "Markdown 표 복사됨"
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.state.copyFeedbackMessage = nil
+        }
+        copyFeedbackWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: workItem)
+    }
+
+    private func clearCopyFeedback() {
+        copyFeedbackWorkItem?.cancel()
+        copyFeedbackWorkItem = nil
+        state.copyFeedbackMessage = nil
+    }
+
     func windowDidResignKey(_ notification: Notification) {
         close()
     }
@@ -431,6 +473,15 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isVisible else {
                 return event
+            }
+            let modifierMask: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+            let flags = event.modifierFlags.intersection(modifierMask)
+            if flags == .command && (event.keyCode == 8 || event.charactersIgnoringModifiers?.lowercased() == "c") {
+                if self.hasSelectedTextInSearchField() {
+                    return event
+                }
+                self.copyFilteredAsMarkdown()
+                return nil
             }
             switch event.keyCode {
             case 53: // Escape

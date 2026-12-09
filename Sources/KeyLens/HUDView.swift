@@ -23,6 +23,10 @@ struct HUDView: View {
             if state.isAccessibilityTrusted {
                 Divider()
                 filterBarView
+                if state.showKeyboardMap {
+                    Divider()
+                    KeyboardMapView(state: state)
+                }
             }
 
             Divider()
@@ -187,6 +191,31 @@ struct HUDView: View {
             }
 
             Spacer()
+
+            Button {
+                state.showKeyboardMap.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 11))
+                    Text("빈자리 뷰")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    state.showKeyboardMap ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            state.showKeyboardMap ? Color.accentColor.opacity(0.6) : Color.clear,
+                            lineWidth: 1
+                        )
+                )
+            }
+            .buttonStyle(.plain)
 
             if !state.hiddenKeys.isEmpty {
                 Button {
@@ -468,11 +497,15 @@ struct HUDView: View {
 
     private var footerView: some View {
         HStack {
-            Text("↑↓ 이동 · ↩ 실행 · Esc · \(state.hotKeyDisplay) · 외부 클릭으로 닫기")
+            Text("↑↓ 이동 · ↩ 실행 · ⌘C 표 복사 · Esc · \(state.hotKeyDisplay) · 외부 클릭으로 닫기")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            if state.isRefreshing && !state.shortcutGroups.isEmpty {
+            if let copyFeedback = state.copyFeedbackMessage {
+                Text(copyFeedback)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+            } else if state.isRefreshing && !state.shortcutGroups.isEmpty {
                 Text("갱신 중…")
                     .font(.caption)
                     .foregroundStyle(.tertiary)

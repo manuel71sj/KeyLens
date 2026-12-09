@@ -52,7 +52,7 @@ nonisolated enum ShortcutSource: Hashable, Sendable {
 }
 
 /// A single shortcut collected from an application's menu bar or local keymap.
-nonisolated struct ShortcutItem: Identifiable, Sendable {
+nonisolated struct ShortcutItem: Identifiable, Equatable, Sendable {
     let id: UUID
     let title: String
     let path: [String]
