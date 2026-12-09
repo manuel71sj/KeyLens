@@ -87,15 +87,36 @@ nonisolated enum ShortcutFormatter {
         "\u{7F}": "⌫",
     ]
 
+    /// Parses `AXMenuItemModifiers` bitmask values into `ShortcutModifiers`.
+    static func parseModifiers(_ rawModifiers: Int) -> ShortcutModifiers {
+        let modifiers = AXMenuItemModifiers(rawValue: UInt32(truncatingIfNeeded: rawModifiers))
+        var result: ShortcutModifiers = []
+        if modifiers.contains(.control) { result.insert(.control) }
+        if modifiers.contains(.option) { result.insert(.option) }
+        if modifiers.contains(.shift) { result.insert(.shift) }
+        if !modifiers.contains(.noCommand) { result.insert(.command) }
+        return result
+    }
+
     /// Formats `AXMenuItemModifiers` bitmask values into `⌃⌥⇧⌘` order.
     static func formatModifiers(_ rawModifiers: Int) -> String {
-        let modifiers = AXMenuItemModifiers(rawValue: UInt32(truncatingIfNeeded: rawModifiers))
-        var result = ""
-        if modifiers.contains(.control) { result += "⌃" }
-        if modifiers.contains(.option) { result += "⌥" }
-        if modifiers.contains(.shift) { result += "⇧" }
-        if !modifiers.contains(.noCommand) { result += "⌘" }
-        return result
+        parseModifiers(rawModifiers).symbolString
+    }
+
+    /// Splits a formatted shortcut string (e.g. `⇧⌘T`) into normalized modifiers and key label.
+    static func parseShortcut(_ shortcut: String) -> (modifiers: ShortcutModifiers, keyLabel: String) {
+        var modifiers: ShortcutModifiers = []
+        var remainder = ""
+        for ch in shortcut {
+            switch ch {
+            case "⌃": modifiers.insert(.control)
+            case "⌥": modifiers.insert(.option)
+            case "⇧": modifiers.insert(.shift)
+            case "⌘": modifiers.insert(.command)
+            default: remainder.append(ch)
+            }
+        }
+        return (modifiers, remainder)
     }
 
     /// Formats the key component of a shortcut from glyph, virtual key code, or character attributes.
@@ -134,6 +155,20 @@ nonisolated enum ShortcutFormatter {
         return result
     }
 
+    /// Combines modifier symbols and the formatted key into a display shortcut string and components.
+    static func formatDetailed(
+        modifiers: Int,
+        char: String?,
+        virtualKey: Int?,
+        glyph: Int?
+    ) -> (shortcut: String, modifiers: ShortcutModifiers, keyLabel: String)? {
+        guard let key = formatKey(char: char, virtualKey: virtualKey, glyph: glyph) else {
+            return nil
+        }
+        let parsedModifiers = parseModifiers(modifiers)
+        return (parsedModifiers.symbolString + key, parsedModifiers, key)
+    }
+
     /// Combines modifier symbols and the formatted key into a display shortcut string.
     static func format(
         modifiers: Int,
@@ -141,10 +176,7 @@ nonisolated enum ShortcutFormatter {
         virtualKey: Int?,
         glyph: Int?
     ) -> String? {
-        guard let key = formatKey(char: char, virtualKey: virtualKey, glyph: glyph) else {
-            return nil
-        }
-        return formatModifiers(modifiers) + key
+        formatDetailed(modifiers: modifiers, char: char, virtualKey: virtualKey, glyph: glyph)?.shortcut
     }
 
     private static func isIgnoredScalar(_ scalar: UnicodeScalar) -> Bool {

@@ -5,6 +5,8 @@ import SwiftUI
 @Observable
 final class HUDState {
     var searchText = ""
+    var availableOnly = false
+    var requiredModifiers: ShortcutModifiers = []
     var focusToken = 0
     var isAccessibilityTrusted = true
     var targetAppName = ""
@@ -13,6 +15,10 @@ final class HUDState {
 
     var totalShortcutCount: Int {
         shortcutGroups.reduce(0) { $0 + $1.items.count }
+    }
+
+    var filterOptions: FilterOptions {
+        FilterOptions(availableOnly: availableOnly, requiredModifiers: requiredModifiers)
     }
 }
 
@@ -34,7 +40,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     private var globalClickMonitor: Any?
 
     override init() {
-        let contentRect = NSRect(x: 0, y: 0, width: 760, height: 460)
+        let contentRect = NSRect(x: 0, y: 0, width: 760, height: 480)
         let panel = KeyableHUDPanel(
             contentRect: contentRect,
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -96,6 +102,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         let currentPID = ProcessInfo.processInfo.processIdentifier
 
         state.searchText = ""
+        state.requiredModifiers = []
         state.isAccessibilityTrusted = trusted
 
         if trusted, let targetApp, targetApp.processIdentifier != currentPID {

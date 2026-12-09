@@ -71,4 +71,51 @@ struct ShortcutFilterTests {
         let result = ShortcutFilter.filter(sampleGroups, query: "존재하지않는단축키")
         #expect(result.isEmpty)
     }
+
+    @Test func matchesKoreanChoseongAndEnglishAcronymFuzzy() {
+        let groups = sampleGroups + [
+            ShortcutGroup(
+                title: "File",
+                items: [
+                    ShortcutItem(title: "New Tab", path: ["File"], shortcut: "⌘T"),
+                    ShortcutItem(title: "Reopen Closed Tab", path: ["File"], shortcut: "⇧⌘T"),
+                ]
+            ),
+        ]
+
+        let byChoseongInitials = ShortcutFilter.filter(groups, query: "ㅅㅌ")
+        #expect(byChoseongInitials.flatMap(\.items).map(\.title) == ["새로운 탭", "사이드바 토글"])
+
+        let byChoseongPrefix = ShortcutFilter.filter(groups, query: "ㅅㄹ")
+        #expect(byChoseongPrefix.flatMap(\.items).map(\.title) == ["새로운 탭"])
+
+        let byEnglishAcronym = ShortcutFilter.filter(groups, query: "nt")
+        #expect(byEnglishAcronym.flatMap(\.items).first?.title == "New Tab")
+
+        let byLongAcronym = ShortcutFilter.filter(groups, query: "rct")
+        #expect(byLongAcronym.flatMap(\.items).map(\.title) == ["Reopen Closed Tab"])
+    }
+
+    @Test func filtersByAvailabilityAndRequiredModifiers() {
+        let groups = [
+            ShortcutGroup(
+                title: "편집",
+                items: [
+                    ShortcutItem(title: "복사", path: ["편집"], shortcut: "⌘C", isEnabled: false),
+                    ShortcutItem(title: "붙여넣기", path: ["편집"], shortcut: "⌘V", isEnabled: true),
+                    ShortcutItem(title: "스타일 붙여넣기", path: ["편집"], shortcut: "⌥⇧⌘V", isEnabled: true),
+                ]
+            ),
+        ]
+
+        let available = ShortcutFilter.filter(groups, query: "", options: FilterOptions(availableOnly: true))
+        #expect(available.flatMap(\.items).map(\.title) == ["붙여넣기", "스타일 붙여넣기"])
+
+        let withOptionShift = ShortcutFilter.filter(
+            groups,
+            query: "",
+            options: FilterOptions(requiredModifiers: [.option, .shift])
+        )
+        #expect(withOptionShift.flatMap(\.items).map(\.title) == ["스타일 붙여넣기"])
+    }
 }

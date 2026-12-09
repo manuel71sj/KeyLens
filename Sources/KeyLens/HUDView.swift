@@ -11,11 +11,20 @@ struct HUDView: View {
     ]
 
     var body: some View {
-        let filteredGroups = ShortcutFilter.filter(state.shortcutGroups, query: state.searchText)
+        let filteredGroups = ShortcutFilter.filter(
+            state.shortcutGroups,
+            query: state.searchText,
+            options: state.filterOptions
+        )
         let filteredCount = filteredGroups.reduce(0) { $0 + $1.items.count }
 
         VStack(spacing: 0) {
             headerView(filteredCount: filteredCount)
+
+            if state.isAccessibilityTrusted {
+                Divider()
+                filterBarView
+            }
 
             Divider()
 
@@ -29,7 +38,7 @@ struct HUDView: View {
 
             footerView
         }
-        .frame(width: 760, height: 460)
+        .frame(width: 760, height: 480)
         .onChange(of: state.focusToken) {
             if state.isAccessibilityTrusted {
                 isSearchFocused = true
@@ -97,9 +106,85 @@ struct HUDView: View {
         .padding(.vertical, 12)
     }
 
+    private var filterBarView: some View {
+        HStack(spacing: 8) {
+            Button {
+                state.availableOnly.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: state.availableOnly ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 11))
+                    Text("지금 가능")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    state.availableOnly ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            state.availableOnly ? Color.accentColor.opacity(0.6) : Color.clear,
+                            lineWidth: 1
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+                .frame(height: 14)
+
+            HStack(spacing: 6) {
+                ForEach(ShortcutModifiers.orderedChips, id: \.symbol) { chip in
+                    let isSelected = state.requiredModifiers.contains(chip.modifier)
+                    Button {
+                        if isSelected {
+                            state.requiredModifiers.remove(chip.modifier)
+                        } else {
+                            state.requiredModifiers.insert(chip.modifier)
+                        }
+                    } label: {
+                        Text(chip.symbol)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .frame(width: 26, height: 22)
+                            .background(
+                                isSelected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 5)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .strokeBorder(
+                                        isSelected ? Color.accentColor.opacity(0.65) : Color.clear,
+                                        lineWidth: 1
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(chip.label)
+                }
+            }
+
+            if !state.requiredModifiers.isEmpty {
+                Button("초기화") {
+                    state.requiredModifiers = []
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
     private func countBadgeText(filteredCount: Int) -> String {
         let trimmed = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        let hasActiveFilter = !trimmed.isEmpty || state.availableOnly || !state.requiredModifiers.isEmpty
+        if !hasActiveFilter {
             return "단축키 \(state.totalShortcutCount)개"
         }
         return "\(filteredCount) / \(state.totalShortcutCount)"
@@ -165,6 +250,7 @@ struct HUDView: View {
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
                 }
                 .padding(.vertical, 2)
+                .opacity(item.isEnabled ? 1.0 : 0.45)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,16 +1,64 @@
 import Foundation
 
-/// A single menu item shortcut collected from an application's menu bar.
-nonisolated struct ShortcutItem: Identifiable {
-    let id = UUID()
+/// Normalized modifier flags for a keyboard shortcut.
+nonisolated struct ShortcutModifiers: OptionSet, Hashable, Sendable {
+    let rawValue: UInt8
+
+    static let control = ShortcutModifiers(rawValue: 1 << 0)
+    static let option  = ShortcutModifiers(rawValue: 1 << 1)
+    static let shift   = ShortcutModifiers(rawValue: 1 << 2)
+    static let command = ShortcutModifiers(rawValue: 1 << 3)
+
+    static let orderedChips: [(modifier: ShortcutModifiers, symbol: String, label: String)] = [
+        (.control, "⌃", "Control"),
+        (.option, "⌥", "Option"),
+        (.shift, "⇧", "Shift"),
+        (.command, "⌘", "Command"),
+    ]
+
+    var symbolString: String {
+        var result = ""
+        if contains(.control) { result += "⌃" }
+        if contains(.option) { result += "⌥" }
+        if contains(.shift) { result += "⇧" }
+        if contains(.command) { result += "⌘" }
+        return result
+    }
+}
+
+/// Filtering options applied alongside the text query in `ShortcutFilter`.
+nonisolated struct FilterOptions: Sendable {
+    var availableOnly: Bool = false
+    var requiredModifiers: ShortcutModifiers = []
+}
+
+/// A single shortcut collected from an application's menu bar.
+nonisolated struct ShortcutItem: Identifiable, Sendable {
+    let id: UUID
     let title: String
     let path: [String]
     let shortcut: String
+    let modifiers: ShortcutModifiers
+    let keyLabel: String
+    let isEnabled: Bool
 
-    init(title: String, path: [String] = [], shortcut: String) {
+    init(
+        id: UUID = UUID(),
+        title: String,
+        path: [String] = [],
+        shortcut: String,
+        modifiers: ShortcutModifiers? = nil,
+        keyLabel: String? = nil,
+        isEnabled: Bool = true
+    ) {
+        let parsed = ShortcutFormatter.parseShortcut(shortcut)
+        self.id = id
         self.title = title
         self.path = path
         self.shortcut = shortcut
+        self.modifiers = modifiers ?? parsed.modifiers
+        self.keyLabel = keyLabel ?? parsed.keyLabel
+        self.isEnabled = isEnabled
     }
 
     /// Submenu path beneath the top-level menu category (excluding the category title itself).
@@ -26,8 +74,14 @@ nonisolated struct ShortcutItem: Identifiable {
 }
 
 /// A top-level menu category containing collected shortcuts.
-nonisolated struct ShortcutGroup: Identifiable {
-    let id = UUID()
+nonisolated struct ShortcutGroup: Identifiable, Sendable {
+    let id: UUID
     let title: String
     let items: [ShortcutItem]
+
+    init(id: UUID = UUID(), title: String, items: [ShortcutItem]) {
+        self.id = id
+        self.title = title
+        self.items = items
+    }
 }

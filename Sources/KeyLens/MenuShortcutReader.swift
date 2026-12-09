@@ -77,13 +77,23 @@ enum MenuShortcutReader {
                 let virtualKey = intAttribute(kAXMenuItemCmdVirtualKeyAttribute, from: child)
                 let glyph = intAttribute(kAXMenuItemCmdGlyphAttribute, from: child)
 
-                if let shortcut = ShortcutFormatter.format(
+                if let formatted = ShortcutFormatter.formatDetailed(
                     modifiers: modifiers,
                     char: char,
                     virtualKey: virtualKey,
                     glyph: glyph
                 ) {
-                    items.append(ShortcutItem(title: title, path: path, shortcut: shortcut))
+                    let isEnabled = boolAttribute(kAXEnabledAttribute, from: child) ?? true
+                    items.append(
+                        ShortcutItem(
+                            title: title,
+                            path: path,
+                            shortcut: formatted.shortcut,
+                            modifiers: formatted.modifiers,
+                            keyLabel: formatted.keyLabel,
+                            isEnabled: isEnabled
+                        )
+                    )
                 }
             }
 
@@ -133,5 +143,9 @@ enum MenuShortcutReader {
 
     private static func intAttribute(_ attribute: String, from element: AXUIElement) -> Int? {
         (copyAttribute(attribute, from: element) as? NSNumber)?.intValue
+    }
+
+    private static func boolAttribute(_ attribute: String, from element: AXUIElement) -> Bool? {
+        (copyAttribute(attribute, from: element) as? NSNumber)?.boolValue
     }
 }
