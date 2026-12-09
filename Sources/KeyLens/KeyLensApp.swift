@@ -13,8 +13,19 @@ struct KeyLensApp {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var hudController: HUDPanelController?
+    private var hotKeyRegistrar: HotKeyRegistrar?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let hudController = HUDPanelController()
+        self.hudController = hudController
+
+        let registrar = HotKeyRegistrar { [weak hudController] in
+            hudController?.toggle()
+        }
+        registrar.register()
+        hotKeyRegistrar = registrar
+
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "KeyLens")
@@ -22,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
 
-        let openItem = NSMenuItem(title: "HUD 열기", action: #selector(openHUD), keyEquivalent: "")
+        let openItem = NSMenuItem(title: "HUD 열기 (⌘⇧/)", action: #selector(openHUD), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
 
@@ -36,8 +47,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        hotKeyRegistrar?.unregister()
+        hudController?.close()
+    }
+
     @objc private func openHUD() {
-        // 2단계에서 HUDPanelController 토글과 연결한다.
+        hudController?.toggle()
     }
 
     @objc private func quit() {
