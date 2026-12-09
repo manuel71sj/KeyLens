@@ -2,9 +2,10 @@ import AppKit
 
 @main
 struct KeyLensApp {
+    private static let delegate = AppDelegate()
+
     static func main() {
         let app = NSApplication.shared
-        let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         app.run()
