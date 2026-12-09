@@ -1,6 +1,12 @@
 import AppKit
 @preconcurrency import ApplicationServices
 
+/// Collected menu shortcuts paired with their executable Accessibility elements.
+struct MenuCollectionResult {
+    let groups: [ShortcutGroup]
+    let elementsByID: [UUID: AXUIElement]
+}
+
 /// Reads menu bar shortcuts from a running application via the macOS Accessibility API.
 enum MenuShortcutReader {
     private static let maxDepth = 5
@@ -20,13 +26,14 @@ enum MenuShortcutReader {
     }
 
     /// Collects categorized keyboard shortcuts from the given application's menu bar.
-    static func readShortcuts(from application: NSRunningApplication) -> [ShortcutGroup] {
+    static func readShortcuts(from application: NSRunningApplication) -> MenuCollectionResult {
         let appElement = AXUIElementCreateApplication(application.processIdentifier)
         guard let menuBar = axElementAttribute(kAXMenuBarAttribute, from: appElement) else {
-            return []
+            return MenuCollectionResult(groups: [], elementsByID: [:])
         }
 
         var groups: [ShortcutGroup] = []
+        var elementsByID: [UUID: AXUIElement] = [:]
         for menuBarItem in children(of: menuBar) {
             guard let rawTitle = stringAttribute(kAXTitleAttribute, from: menuBarItem) else {
                 continue
@@ -41,7 +48,13 @@ enum MenuShortcutReader {
             var items: [ShortcutItem] = []
             for child in children(of: menuBarItem) {
                 if stringAttribute(kAXRoleAttribute, from: child) == kAXMenuRole {
-                    collectItems(from: child, path: [categoryTitle], depth: 0, into: &items)
+                    collectItems(
+                        from: child,
+                        path: [categoryTitle],
+                        depth: 0,
+                        into: &items,
+                        elementsByID: &elementsByID
+                    )
                 }
             }
 
@@ -49,14 +62,21 @@ enum MenuShortcutReader {
                 groups.append(ShortcutGroup(title: categoryTitle, items: items))
             }
         }
-        return groups
+        return MenuCollectionResult(groups: groups, elementsByID: elementsByID)
+    }
+
+    /// Triggers the menu item's press action via the Accessibility API.
+    @discardableResult
+    static func performPress(element: AXUIElement) -> Bool {
+        AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
     }
 
     private static func collectItems(
         from menu: AXUIElement,
         path: [String],
         depth: Int,
-        into items: inout [ShortcutItem]
+        into items: inout [ShortcutItem],
+        elementsByID: inout [UUID: AXUIElement]
     ) {
         guard depth <= maxDepth else { return }
 
@@ -84,23 +104,29 @@ enum MenuShortcutReader {
                     glyph: glyph
                 ) {
                     let isEnabled = boolAttribute(kAXEnabledAttribute, from: child) ?? true
-                    items.append(
-                        ShortcutItem(
-                            title: title,
-                            path: path,
-                            shortcut: formatted.shortcut,
-                            modifiers: formatted.modifiers,
-                            keyLabel: formatted.keyLabel,
-                            isEnabled: isEnabled
-                        )
+                    let item = ShortcutItem(
+                        title: title,
+                        path: path,
+                        shortcut: formatted.shortcut,
+                        modifiers: formatted.modifiers,
+                        keyLabel: formatted.keyLabel,
+                        isEnabled: isEnabled
                     )
+                    items.append(item)
+                    elementsByID[item.id] = child
                 }
             }
 
             // Recurse even when the parent item itself has no shortcut so nested submenu items are collected.
             for subchild in children(of: child) {
                 if stringAttribute(kAXRoleAttribute, from: subchild) == kAXMenuRole {
-                    collectItems(from: subchild, path: path + [title], depth: depth + 1, into: &items)
+                    collectItems(
+                        from: subchild,
+                        path: path + [title],
+                        depth: depth + 1,
+                        into: &items,
+                        elementsByID: &elementsByID
+                    )
                 }
             }
         }

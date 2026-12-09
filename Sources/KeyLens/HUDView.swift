@@ -11,11 +11,7 @@ struct HUDView: View {
     ]
 
     var body: some View {
-        let filteredGroups = ShortcutFilter.filter(
-            state.shortcutGroups,
-            query: state.searchText,
-            options: state.filterOptions
-        )
+        let filteredGroups = state.filteredGroups
         let filteredCount = filteredGroups.reduce(0) { $0 + $1.items.count }
 
         VStack(spacing: 0) {
@@ -43,6 +39,15 @@ struct HUDView: View {
             if state.isAccessibilityTrusted {
                 isSearchFocused = true
             }
+        }
+        .onChange(of: state.searchText) {
+            state.syncSelection()
+        }
+        .onChange(of: state.availableOnly) {
+            state.syncSelection()
+        }
+        .onChange(of: state.requiredModifiers) {
+            state.syncSelection()
         }
     }
 
@@ -205,15 +210,22 @@ struct HUDView: View {
                 message: "'\(state.searchText)'에 일치하는 단축키가 없습니다."
             )
         } else {
-            ScrollView {
-                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
-                    ForEach(filteredGroups) { group in
-                        categorySection(group)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
+                        ForEach(filteredGroups) { group in
+                            categorySection(group)
+                        }
+                    }
+                    .padding(16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: state.selectedItemID) { _, newID in
+                    if let newID {
+                        proxy.scrollTo(newID, anchor: .center)
                     }
                 }
-                .padding(16)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -226,6 +238,7 @@ struct HUDView: View {
             Divider()
 
             ForEach(group.items) { item in
+                let isSelected = state.selectedItemID == item.id
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.title)
@@ -249,8 +262,25 @@ struct HUDView: View {
                         .padding(.vertical, 2)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    isSelected ? Color.accentColor.opacity(0.18) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(
+                            isSelected ? Color.accentColor.opacity(0.5) : Color.clear,
+                            lineWidth: 1
+                        )
+                )
                 .opacity(item.isEnabled ? 1.0 : 0.45)
+                .id(item.id)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    state.selectedItemID = item.id
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,13 +323,10 @@ struct HUDView: View {
 
     private var footerView: some View {
         HStack {
-            Text("Esc · ⌘⇧/ · 외부 클릭으로 닫기")
+            Text("↑↓ 이동 · ↩ 실행 · Esc · ⌘⇧/ · 외부 클릭으로 닫기")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Text("조회 전용")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

@@ -1,5 +1,7 @@
 import AppKit
+@preconcurrency import ApplicationServices
 import Observation
+import os
 import SwiftUI
 
 @Observable
@@ -7,6 +9,7 @@ final class HUDState {
     var searchText = ""
     var availableOnly = false
     var requiredModifiers: ShortcutModifiers = []
+    var selectedItemID: UUID?
     var focusToken = 0
     var isAccessibilityTrusted = true
     var targetAppName = ""
@@ -19,6 +22,46 @@ final class HUDState {
 
     var filterOptions: FilterOptions {
         FilterOptions(availableOnly: availableOnly, requiredModifiers: requiredModifiers)
+    }
+
+    var filteredGroups: [ShortcutGroup] {
+        ShortcutFilter.filter(shortcutGroups, query: searchText, options: filterOptions)
+    }
+
+    var flatFilteredItems: [ShortcutItem] {
+        filteredGroups.flatMap(\.items)
+    }
+
+    var selectedItem: ShortcutItem? {
+        guard let selectedItemID else { return nil }
+        return flatFilteredItems.first { $0.id == selectedItemID }
+    }
+
+    func syncSelection() {
+        let items = flatFilteredItems
+        guard !items.isEmpty else {
+            selectedItemID = nil
+            return
+        }
+        if let selectedItemID, items.contains(where: { $0.id == selectedItemID }) {
+            return
+        }
+        selectedItemID = items.first?.id
+    }
+
+    func moveSelection(delta: Int) {
+        let items = flatFilteredItems
+        guard !items.isEmpty else {
+            selectedItemID = nil
+            return
+        }
+        guard let selectedItemID,
+              let currentIndex = items.firstIndex(where: { $0.id == selectedItemID }) else {
+            self.selectedItemID = delta >= 0 ? items.first?.id : items.last?.id
+            return
+        }
+        let nextIndex = (currentIndex + delta + items.count) % items.count
+        self.selectedItemID = items[nextIndex].id
     }
 }
 
@@ -34,8 +77,10 @@ private final class KeyableHUDPanel: NSPanel {
 }
 
 final class HUDPanelController: NSObject, NSWindowDelegate {
+    private static let logger = Logger(subsystem: "com.manuel71.KeyLens", category: "HUD")
     private let state = HUDState()
     private let panel: KeyableHUDPanel
+    private var axElementsByID: [UUID: AXUIElement] = [:]
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
 
@@ -108,16 +153,22 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         if trusted, let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetAppIcon = targetApp.icon
-            state.shortcutGroups = MenuShortcutReader.readShortcuts(from: targetApp)
+            let result = MenuShortcutReader.readShortcuts(from: targetApp)
+            state.shortcutGroups = result.groups
+            axElementsByID = result.elementsByID
         } else if let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetAppIcon = targetApp.icon
             state.shortcutGroups = []
+            axElementsByID = [:]
         } else {
             state.targetAppName = ""
             state.targetAppIcon = nil
             state.shortcutGroups = []
+            axElementsByID = [:]
         }
+        state.selectedItemID = nil
+        state.syncSelection()
 
         centerOnActiveScreen()
         panel.makeKeyAndOrderFront(nil)
@@ -130,8 +181,31 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
 
     func close() {
         removeEventMonitors()
+        axElementsByID = [:]
         guard panel.isVisible else { return }
         panel.orderOut(nil)
+    }
+
+    private func executeSelectedItem() {
+        guard let item = state.selectedItem,
+              item.isEnabled,
+              let element = axElementsByID[item.id] else {
+            return
+        }
+        close()
+        DispatchQueue.main.async {
+            if !MenuShortcutReader.performPress(element: element) {
+                Self.logger.warning("Failed to perform AXPress for '\(item.title, privacy: .public)'")
+                NSSound.beep()
+            }
+        }
+    }
+
+    private func isComposingMarkedText() -> Bool {
+        guard let textView = panel.firstResponder as? NSTextView else {
+            return false
+        }
+        return textView.hasMarkedText()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -176,11 +250,28 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         removeEventMonitors()
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible, event.keyCode == 53 else {
+            guard let self, self.isVisible else {
                 return event
             }
-            self.close()
-            return nil
+            switch event.keyCode {
+            case 53: // Escape
+                self.close()
+                return nil
+            case 125: // Down Arrow
+                guard !self.isComposingMarkedText() else { return event }
+                self.state.moveSelection(delta: 1)
+                return nil
+            case 126: // Up Arrow
+                guard !self.isComposingMarkedText() else { return event }
+                self.state.moveSelection(delta: -1)
+                return nil
+            case 36, 76: // Return / Keypad Enter
+                guard !self.isComposingMarkedText() else { return event }
+                self.executeSelectedItem()
+                return nil
+            default:
+                return event
+            }
         }
 
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
