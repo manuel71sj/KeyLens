@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KeyLens v2 기능 확장 구현 계획서</title>
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<!--ICONS-->
+
+<div class="toolbar">
+  <span class="toolbar-id">KL-PLAN-2612-02</span>
+  <button type="button" class="btn" data-print>인쇄</button>
+</div>
+
+<header class="doc-head">
+  <h1>KeyLens v2 기능 확장 구현 계획서</h1>
+  <p class="subtitle">벤치마킹 보고서(KL-RPT-2612-01)의 추천 기능 8건과 차별화 신기능 5건을 반영하는 단계별 엔지니어링 계획</p>
+  <dl class="meta">
+    <div><dt>문서번호</dt><dd>KL-PLAN-2612-02</dd></div>
+    <div><dt>판</dt><dd>v1.0</dd></div>
+    <div><dt>기반 문서</dt><dd>KL-PLAN-2612-01 · KL-RPT-2612-01</dd></div>
+    <div><dt>일자</dt><dd>2026-12-09</dd></div>
+    <div class="status"><dt>상태</dt><dd><svg class="ic" aria-hidden="true"><use href="#i-status"/></svg>구현 계획 수립</dd></div>
+  </dl>
+  <nav class="toc" aria-labelledby="toc-t">
+    <p class="toc-title" id="toc-t">목차</p>
+    <ol>
+      <li><a href="#c1">개요 및 구현 범위 매핑</a></li>
+      <li><a href="#c2">설계 원칙과 Swift 6.2 격리 전략</a></li>
+      <li><a href="#c3">목표 아키텍처 및 데이터 모델</a></li>
+      <li><a href="#c4">단계별 상세 구현 계획</a></li>
+      <li><a href="#c5">핵심 기술 설계 및 엣지 케이스</a></li>
+      <li><a href="#c6">최소 테스트 및 실 앱 검증 전략</a></li>
+      <li><a href="#c7">리스크 및 착수 전 확인 항목</a></li>
+    </ol>
+  </nav>
+</header>
+
+<main class="num">
+
+  <section class="sec" id="c1">
+    <h2>개요 및 구현 범위 매핑</h2>
+    <p class="lead">본 계획서는 <a href="./keylens-benchmark.html">KeyLens 오픈소스 벤치마킹 보고서(KL-RPT-2612-01)</a>에서 도출한 추천 기능 8건과 차별화 신기능 5건을 <mark>외부 의존성 0과 추가 macOS 권한 0 원칙을 유지하면서 4단계로 점진 구현</mark>하기 위한 실행 설계입니다. 각 단계는 독립적으로 빌드·검증·릴리스할 수 있는 완결 단위로 구성합니다.</p>
+    <dl class="figs">
+      <div><dt>구현 대상</dt><dd><b>13</b><small>건</small></dd></div>
+      <div><dt>실행 단계</dt><dd><b>4</b><small>단계</small></dd></div>
+      <div><dt>신규 소스 파일</dt><dd><b>9</b><small>개</small></dd></div>
+      <div><dt>외부 패키지 · 추가 권한</dt><dd><b>0</b><small>건</small></dd></div>
+    </dl>
+
+    <h3>벤치마킹 항목별 구현 매핑 및 기각 경계</h3>
+    <aside class="note note-info">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>참고</p>
+      <p>벤치마킹 보고서에서 기각한 7개 항목(앱 런처·스크립트 허브, <code>Hold ⌘</code> 기본 트리거, 문서 스크래핑, 타 앱 plist 변조, 키 입력 방송 표시기, 테마·클라우드 동기화, 비단축키 메뉴 기본 노출)은 전 단계에서 구현 제외(Non-Goals)로 유지합니다.</p>
+    </aside>
+    <p><b>전 항목 1:1 추적.</b> 보고서의 모든 채택 항목(벤치마크 추천 8건 + 신기능 5건)을 중복 없이 4개 Phase에 배정해 구현 누락과 범위 팽창을 동시에 방지합니다.</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 1 벤치마킹 보고서(KL-RPT-2612-01) 항목별 구현 단계 매핑</caption>
+        <thead><tr>
+          <th scope="col">구분</th>
+          <th scope="col">기능 항목</th>
+          <th scope="col" class="num">단계</th>
+          <th scope="col">구현 형태</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row">추천 P1</th>
+            <td>키보드 내비게이션 + 선택 항목 즉시 실행(<code>AXPress</code>)</td>
+            <td class="num">Phase 1</td>
+            <td><code>↑↓</code> 선택 상태 + 패널 닫기 후 <code>AXUIElementPerformAction</code></td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P1</th>
+            <td>퍼지 검색 + 한국어 초성·영문 약어 매칭</td>
+            <td class="num">Phase 1</td>
+            <td><code>ShortcutFilter</code> 순수 함수 확장 (초성 분해 + 서브시퀀스 점수)</td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P1</th>
+            <td>활성/비활성(<code>AXEnabled</code>) 구분 및 숨김 토글</td>
+            <td class="num">Phase 1</td>
+            <td><code>kAXEnabledAttribute</code> 수집 + 비활성 45% 불투명도 처리</td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P1</th>
+            <td>실시간 수정키(<code>⌃⌥⇧⌘</code>) 필터 칩</td>
+            <td class="num">Phase 1</td>
+            <td>HUD 헤더 4칩 토글 + <code>FilterOptions</code> AND 필터링</td>
+          </tr>
+          <tr>
+            <th scope="row">신기능 5-1</th>
+            <td>"지금 가능(Available Now)" 컨텍스트 필터</td>
+            <td class="num">Phase 1</td>
+            <td><code>AXEnabled == true</code> 항목만 추리는 원클릭 토글과 통합 구현</td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P2</th>
+            <td>글로벌 호출 단축키 변경 + 로그인 시 자동 실행</td>
+            <td class="num">Phase 2</td>
+            <td><code>SettingsStore</code> + <code>HotKeyRegistrar</code> 재등록 + <code>SMAppService.mainApp</code></td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P2</th>
+            <td>앱 PID별 메뉴 캐시 + 백그라운드 갱신</td>
+            <td class="num">Phase 2</td>
+            <td>직전 스냅샷 즉시 표시 + <code>requestToken</code> 기반 백그라운드 교체</td>
+          </tr>
+          <tr>
+            <th scope="row">신기능 2</th>
+            <td>인라인 시스템 충돌 배지(<code>symbolichotkeys</code>)</td>
+            <td class="num">Phase 2</td>
+            <td><code>SystemShortcutReader</code> 읽기 전용 파싱 + HUD 항목 인라인 배지</td>
+          </tr>
+          <tr>
+            <th scope="row">신기능 1</th>
+            <td>실행 후 근육 기억 코치 (1.2초 토스트 · 반복 고정)</td>
+            <td class="num">Phase 3</td>
+            <td><code>CoachToastController</code> + 로컬 실행 빈도 상위 3개 상단 고정</td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P2</th>
+            <td>외운 단축키 숨기기 / 자주 찾는 항목 핀 고정</td>
+            <td class="num">Phase 3</td>
+            <td><code>ShortcutPreferencesStore</code> (번들 ID + 메뉴 경로 JSON 저장)</td>
+          </tr>
+          <tr>
+            <th scope="row">추천 P2 + 신기능 4</th>
+            <td>개발자 도구 라이브 키맵 어댑터 + <code>.keyclu</code> JSON 호환</td>
+            <td class="num">Phase 3</td>
+            <td><code>LocalKeymapLoader</code> (VS Code·Cursor·Zed·Ghostty <code>mtime</code> 캐싱 병합)</td>
+          </tr>
+          <tr>
+            <th scope="row">신기능 3</th>
+            <td>미니 키보드 히트맵 &amp; 빈자리 스캐너</td>
+            <td class="num">Phase 4</td>
+            <td><code>KeyboardSlotAnalyzer</code> + <code>KeyboardMapView</code> 토글 스트립</td>
+          </tr>
+          <tr>
+            <th scope="row">신기능 5-2</th>
+            <td>필터링된 결과 Markdown 표 원클릭 복사(<code>⌘C</code>)</td>
+            <td class="num">Phase 4</td>
+            <td><code>MarkdownExporter</code> + 검색창 텍스트 미선택 시 <code>NSPasteboard</code> 복사</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="sec" id="c2">
+    <h2>설계 원칙과 Swift 6.2 격리 전략</h2>
+    <p><b>선제적 복잡도 금지 계승.</b> 1차 계획서(<code>KL-PLAN-2612-01</code>)의 원칙을 그대로 유지합니다. 단일 구현에 프로토콜 래퍼나 DI 컨테이너를 도입하지 않고, 확인된 요구가 없는 설정 화면·폴백·캐시 무효화 계층은 만들지 않습니다.</p>
+
+    <h3>Swift 6.2 <code>defaultIsolation(MainActor.self)</code> 3영역 경계</h3>
+    <aside class="note note-caution">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-caution"/></svg>주의</p>
+      <p><code>AXUIElement</code>는 <code>Sendable</code>이 아닌 CoreFoundation 참조 타입입니다. 값 모델(<code>ShortcutItem</code>) 안에 넣지 않고 컨트롤러 내부의 실행 딕셔너리(<code>[UUID: AXUIElement]</code>)로 분리해야 <code>nonisolated</code> 테스트와 스레드 안전성이 깨지지 않습니다.</p>
+    </aside>
+    <p><b>명확한 격리 구분.</b> 현재 <code>Package.swift</code>는 타깃 전체에 <code>.defaultIsolation(MainActor.self)</code>를 적용하고 있습니다. 기능이 늘어나도 동시성 경고가 발생하지 않도록 모든 모듈을 3개 역할로 나눕니다.</p>
+    <ul>
+      <li><b>UI·상태·AppKit 계층 (기본 <code>MainActor</code>).</b> <code>HUDState</code>, <code>HUDView</code>, <code>HUDPanelController</code>, <code>CoachToastController</code>, <code>SettingsView</code>, <code>HotKeyRegistrar</code>는 별도 격리 선언 없이 메인 스레드에서만 상태를 읽고 씁니다.</li>
+      <li><b>순수 변환·파싱·분석 계층 (명시적 <code>nonisolated</code>).</b> <code>ShortcutModels</code>, <code>ShortcutFormatter</code>, <code>ShortcutFilter</code>, <code>SystemShortcutReader</code>(파서), <code>LocalKeymapLoader</code>(파서), <code>KeyboardSlotAnalyzer</code>, <code>MarkdownExporter</code>는 부수 효과 없는 <code>Sendable</code> 값 타입·순수 함수로 작성해 Swift Testing으로 바로 검증합니다.</li>
+      <li><b>OS·파일 I/O 경계 (<code>Task.detached</code> + <code>requestToken</code>).</b> <code>AXUIElement</code> 트리 순회와 로컬 키맵·plist 파일 읽기는 호출 시점 백그라운드 태스크에서 수행하고, 완료 시 메인 액터에서 최신 요청 토큰 일치 여부만 확인해 <code>HUDState</code>에 반영합니다.</li>
+    </ul>
+  </section>
+
+  <section class="sec" id="c3">
+    <h2>목표 아키텍처 및 데이터 모델</h2>
+    <p><b>단방향 수집·병합·표시 흐름 유지.</b> 입력 소스가 1개(AX 메뉴)에서 3개(AX 메뉴·시스템 단축키·로컬 키맵)로 늘어나더라도 모든 항목을 동일한 <code>ShortcutGroup</code> 값 타입으로 정규화해 HUD 뷰와 순수 분석 모듈이 출처를 몰라도 동작하게 합니다.</p>
+
+    <figure>
+      <svg class="chart" viewBox="0 0 880 278" role="img" aria-labelledby="cap1">
+        <!-- 좌측 4개 입력·수집 소스 -->
+        <rect class="fr f" x="10" y="14" width="184" height="42" rx="4"/>
+        <text class="bd" x="102" y="33" text-anchor="middle">HotKeyRegistrar</text>
+        <text class="sm dim" x="102" y="49" text-anchor="middle">사용자 지정 글로벌 단축키</text>
+
+        <rect class="fr b" x="10" y="72" width="184" height="42" rx="4"/>
+        <text class="bd" x="102" y="91" text-anchor="middle">MenuShortcutReader</text>
+        <text class="sm dim" x="102" y="107" text-anchor="middle">AXUIElement · AXEnabled</text>
+
+        <rect class="fr d" x="10" y="130" width="184" height="42" rx="4"/>
+        <text class="bd" x="102" y="149" text-anchor="middle">SystemShortcutReader</text>
+        <text class="sm dim" x="102" y="165" text-anchor="middle">symbolichotkeys (읽기 전용)</text>
+
+        <rect class="fr c" x="10" y="188" width="184" height="42" rx="4"/>
+        <text class="bd" x="102" y="207" text-anchor="middle">LocalKeymapLoader</text>
+        <text class="sm dim" x="102" y="223" text-anchor="middle">VS Code · Zed · .keyclu</text>
+
+        <!-- 중앙 좌: 컨트롤러 + 순수 로직 -->
+        <rect class="fr a" x="242" y="28" width="180" height="90" rx="4"/>
+        <text class="bd" x="332" y="54" text-anchor="middle">HUDPanelController</text>
+        <text class="sm" x="332" y="74" text-anchor="middle">PID 캐시 · 요청 토큰</text>
+        <text class="sm dim" x="332" y="92" text-anchor="middle">AXPress 실행 · 키 이벤트</text>
+        <text class="sm dim" x="332" y="108" text-anchor="middle">실행 맵 [UUID: AXUIElement]</text>
+
+        <rect class="fr e" x="242" y="144" width="180" height="86" rx="4"/>
+        <text class="bd" x="332" y="168" text-anchor="middle">순수 도메인 모듈</text>
+        <text class="sm" x="332" y="188" text-anchor="middle">ShortcutFilter · SlotAnalyzer</text>
+        <text class="sm" x="332" y="206" text-anchor="middle">MarkdownExporter</text>
+        <text class="sm dim" x="332" y="222" text-anchor="middle">nonisolated · 단위 테스트 대상</text>
+
+        <!-- 중앙 우: HUD 뷰 + 설정·선호 저장소 -->
+        <rect class="pri" x="470" y="28" width="184" height="110" rx="4"/>
+        <text class="pri-t bd" x="562" y="56" text-anchor="middle">HUDView (SwiftUI)</text>
+        <text class="pri-t sm" x="562" y="78" text-anchor="middle">검색 · 수정키 · 지금 가능</text>
+        <text class="pri-t sm" x="562" y="96" text-anchor="middle">인라인 충돌 배지 · 핀/숨김</text>
+        <text class="pri-t sm" x="562" y="114" text-anchor="middle">KeyboardMapView 토글</text>
+
+        <rect class="fr a" x="470" y="166" width="184" height="64" rx="4"/>
+        <text class="bd" x="562" y="191" text-anchor="middle">Settings · Preferences</text>
+        <text class="sm dim" x="562" y="209" text-anchor="middle">단축키 · SMAppService</text>
+        <text class="sm dim" x="562" y="224" text-anchor="middle">핀 · 숨김 · 실행 빈도 JSON</text>
+
+        <!-- 최우측: 출력 결과 -->
+        <rect class="fr d" x="702" y="28" width="168" height="64" rx="4"/>
+        <text class="bd" x="786" y="54" text-anchor="middle">CoachToastController</text>
+        <text class="sm dim" x="786" y="74" text-anchor="middle">1.2초 근육 기억 토스트</text>
+
+        <rect class="fr b" x="702" y="120" width="168" height="64" rx="4"/>
+        <text class="bd" x="786" y="146" text-anchor="middle">대상 macOS 앱</text>
+        <text class="sm dim" x="786" y="166" text-anchor="middle">AXPress 실행 · ⌘C 복사</text>
+
+        <!-- 연결선 -->
+        <path class="ln" d="M194 35 H218 V54 H236"/><path class="ah" d="M234 49 242 54 234 59Z"/>
+        <line class="ln" x1="194" y1="93" x2="236" y2="93"/><path class="ah" d="M234 88 242 93 234 98Z"/>
+        <path class="ln" d="M194 151 H218 V166 H236"/><path class="ah" d="M234 161 242 166 234 171Z"/>
+        <path class="ln" d="M194 209 H236"/><path class="ah" d="M234 204 242 209 234 214Z"/>
+
+        <line class="ln" x1="332" y1="118" x2="332" y2="138"/><path class="ah" d="M327 136 332 144 337 136Z"/>
+        <line class="ln" x1="422" y1="74" x2="464" y2="74"/><path class="ah" d="M462 69 470 74 462 79Z"/>
+        <path class="ln" d="M422 182 H446 V114 H464"/><path class="ah" d="M462 109 470 114 462 119Z"/>
+        <line class="ln" x1="562" y1="166" x2="562" y2="144"/><path class="ah" d="M557 146 562 138 567 146Z"/>
+
+        <line class="ln" x1="654" y1="60" x2="696" y2="60"/><path class="ah" d="M694 55 702 60 694 65Z"/>
+        <path class="ln" d="M654 106 H678 V152 H696"/><path class="ah" d="M694 147 702 152 694 157Z"/>
+
+        <!-- 범례 -->
+        <rect class="fr f" x="10" y="254" width="12" height="12" rx="2"/><text class="sm" x="28" y="264">글로벌 입력</text>
+        <rect class="fr b" x="116" y="254" width="12" height="12" rx="2"/><text class="sm" x="134" y="264">macOS AX API</text>
+        <rect class="fr d" x="242" y="254" width="12" height="12" rx="2"/><text class="sm" x="260" y="264">시스템·코치</text>
+        <rect class="fr c" x="352" y="254" width="12" height="12" rx="2"/><text class="sm" x="370" y="264">로컬 키맵</text>
+        <rect class="fr a" x="454" y="254" width="12" height="12" rx="2"/><text class="sm" x="472" y="264">MainActor 상태·저장</text>
+        <rect class="fr e" x="614" y="254" width="12" height="12" rx="2"/><text class="sm" x="632" y="264">nonisolated 순수 로직</text>
+      </svg>
+      <figcaption>
+        <p id="cap1">그림 1 KeyLens v2 확장 컴포넌트 아키텍처 및 데이터 흐름</p>
+        <button type="button" class="btn" data-zoom>확대</button>
+      </figcaption>
+    </figure>
+
+    <h3>핵심 데이터 모델 확장</h3>
+    <p><b>최소 필드 확장.</b> 기존 <code>ShortcutItem</code>에 실행 가능 여부, 정규화 수정키 집합, 출처, 선택적 시스템 충돌 라벨만 추가합니다. <code>AXUIElement</code>는 포함하지 않습니다.</p>
+    <pre class="code" data-label="Swift" tabindex="0" translate="no"><code><span class="k">nonisolated struct</span> ShortcutModifiers: OptionSet, Hashable, Sendable {
+    <span class="k">let</span> rawValue: UInt8
+    <span class="k">static let</span> control = ShortcutModifiers(rawValue: <span class="n">1</span> &lt;&lt; <span class="n">0</span>)
+    <span class="k">static let</span> option  = ShortcutModifiers(rawValue: <span class="n">1</span> &lt;&lt; <span class="n">1</span>)
+    <span class="k">static let</span> shift   = ShortcutModifiers(rawValue: <span class="n">1</span> &lt;&lt; <span class="n">2</span>)
+    <span class="k">static let</span> command = ShortcutModifiers(rawValue: <span class="n">1</span> &lt;&lt; <span class="n">3</span>)
+}
+
+<span class="k">nonisolated enum</span> ShortcutSource: Hashable, Sendable {
+    <span class="k">case</span> menuBar
+    <span class="k">case</span> localKeymap(appLabel: String)
+    <span class="k">case</span> customExtension
+}
+
+<span class="k">nonisolated struct</span> ShortcutItem: Identifiable, Sendable {
+    <span class="k">let</span> id: UUID
+    <span class="k">let</span> title: String
+    <span class="k">let</span> path: [String]
+    <span class="k">let</span> shortcut: String
+    <span class="k">let</span> modifiers: ShortcutModifiers
+    <span class="k">let</span> keyLabel: String
+    <span class="k">let</span> isEnabled: Bool
+    <span class="k">let</span> source: ShortcutSource
+    <span class="k">let</span> conflictDescription: String?
+
+    <span class="k">var</span> stableKey: String { (path + [title]).joined(separator: <span class="s">" &gt; "</span>) }
+}
+
+<span class="k">nonisolated struct</span> FilterOptions: Sendable {
+    <span class="k">var</span> availableOnly: Bool = <span class="k">false</span>
+    <span class="k">var</span> requiredModifiers: ShortcutModifiers = []
+    <span class="k">var</span> hiddenKeys: Set&lt;String&gt; = []
+}</code></pre>
+
+    <h3>목표 파일 트리</h3>
+    <p><b>평탄한 파일 구조 유지.</b> 레이어 폴더를 중첩하지 않고 기존 <code>Sources/KeyLens/</code> 아래 역할이 분명한 파일 9개만 추가합니다.</p>
+    <pre class="code" data-label="FILE TREE" tabindex="0" translate="no"><code>Sources/KeyLens/
+├── KeyLensApp.swift                <span class="s">// 메뉴바 "설정..." 항목 추가, SettingsStore·HotKeyRegistrar 연결</span>
+├── HotKeyRegistrar.swift           <span class="s">// 사용자 지정 keyCode·modifiers 등록·재등록 지원</span>
+├── ShortcutModels.swift            <span class="s">// ShortcutModifiers, ShortcutSource, conflictDescription, stableKey</span>
+├── ShortcutFormatter.swift         <span class="s">// AX·Carbon·문자열 키 정규화 공용 헬퍼</span>
+├── MenuShortcutReader.swift        <span class="s">// AXEnabled 수집, 실행 맵 반환, performPress, AX 타임아웃</span>
+├── ShortcutFilter.swift            <span class="s">// 초성·퍼지 매칭, FilterOptions, 점수 기반 정렬</span>
+├── HUDPanelController.swift        <span class="s">// ↑↓/↩/⌘C 키 처리, PID 캐시, requestToken, 코치 호출</span>
+├── HUDView.swift                   <span class="s">// 선택 하이라이트, 지금 가능·수정키 칩, 충돌 배지, 빈자리 토글</span>
+├── SettingsStore.swift             <span class="s">// [신규 Phase 2] UserDefaults 단축키 저장 + SMAppService 로그인 실행</span>
+├── SettingsView.swift              <span class="s">// [신규 Phase 2] 호출 단축키 녹화 + 로그인 실행 최소 설정 창</span>
+├── SystemShortcutReader.swift      <span class="s">// [신규 Phase 2] com.apple.symbolichotkeys.plist 읽기 전용 파서</span>
+├── ShortcutPreferencesStore.swift  <span class="s">// [신규 Phase 3] 번들 ID별 숨김·핀·실행 빈도 state.json 관리</span>
+├── CoachToastController.swift      <span class="s">// [신규 Phase 3] 닫힘 직후 1.2초 비활성 근육 기억 토스트 패널</span>
+├── LocalKeymapLoader.swift         <span class="s">// [신규 Phase 3] VS Code·Cursor·Zed·Ghostty·.keyclu mtime 파서</span>
+├── KeyboardSlotAnalyzer.swift      <span class="s">// [신규 Phase 4] 수정키별 ANSI 키 점유·충돌·빈 슬롯 계산</span>
+├── KeyboardMapView.swift           <span class="s">// [신규 Phase 4] 미니 ANSI 키보드 스트립 및 키 역조회 UI</span>
+└── MarkdownExporter.swift          <span class="s">// [신규 Phase 4] 현재 필터링 결과 Markdown 표 문자열 생성</span>
+
+Tests/KeyLensTests/
+├── ShortcutFormatterTests.swift    <span class="s">// 기존 유지</span>
+├── ShortcutFilterTests.swift       <span class="s">// Phase 1: 초성·퍼지·활성·수정키 테스트 추가</span>
+├── SystemShortcutReaderTests.swift <span class="s">// Phase 2: symbolichotkeys 파싱·정규화 검증</span>
+├── LocalKeymapLoaderTests.swift    <span class="s">// Phase 3: JSONC·Zed·Ghostty·.keyclu 파싱 검증</span>
+└── KeyboardAndExportTests.swift    <span class="s">// Phase 4: 슬롯 분석·Markdown 표 포맷 검증</span></code></pre>
+  </section>
+
+  <section class="sec" id="c4">
+    <h2>단계별 상세 구현 계획</h2>
+    <p><b>단계별 단독 완결.</b> 앞 단계의 실제 사용 검증이 끝난 뒤 다음 단계에 착수합니다. 모든 단계는 <code>swift test</code> 통과와 실제 앱 번들(<code>./scripts/build-app.sh</code>) 수동 확인을 완료 게이트로 삼습니다.</p>
+
+    <figure>
+      <svg class="chart" viewBox="0 0 880 156" role="img" aria-labelledby="cap2">
+        <rect class="fr a" x="12" y="16" width="192" height="86" rx="4"/>
+        <rect class="hot" x="12" y="16" width="192" height="86" rx="4"/>
+        <text class="bd" x="108" y="42" text-anchor="middle">Phase 1 · 핵심 루프</text>
+        <text class="sm" x="108" y="64" text-anchor="middle">AXEnabled · 초성·퍼지 검색</text>
+        <text class="sm" x="108" y="82" text-anchor="middle">수정키 칩 · ↑↓/↩ 실행</text>
+        <text class="sm dim" x="108" y="126" text-anchor="middle">게이트 1: 검색→실행 완결</text>
+
+        <line class="ln" x1="204" y1="59" x2="228" y2="59"/><path class="ah" d="M226 54 234 59 226 64Z"/>
+
+        <rect class="fr b" x="234" y="16" width="192" height="86" rx="4"/>
+        <text class="bd" x="330" y="42" text-anchor="middle">Phase 2 · 안정·충돌</text>
+        <text class="sm" x="330" y="64" text-anchor="middle">호출키 설정 · 로그인 실행</text>
+        <text class="sm" x="330" y="82" text-anchor="middle">PID 캐시 · 시스템 충돌 배지</text>
+        <text class="sm dim" x="330" y="126" text-anchor="middle">게이트 2: 대형 앱 지연 해소</text>
+
+        <line class="ln" x1="426" y1="59" x2="450" y2="59"/><path class="ah" d="M448 54 456 59 448 64Z"/>
+
+        <rect class="fr c" x="456" y="16" width="192" height="86" rx="4"/>
+        <text class="bd" x="552" y="42" text-anchor="middle">Phase 3 · 학습·키맵</text>
+        <text class="sm" x="552" y="64" text-anchor="middle">근육 기억 코치 · 숨김/핀</text>
+        <text class="sm" x="552" y="82" text-anchor="middle">로컬 키맵 · .keyclu 호환</text>
+        <text class="sm dim" x="552" y="126" text-anchor="middle">게이트 3: IDE·학습 루프</text>
+
+        <line class="ln" x1="648" y1="59" x2="672" y2="59"/><path class="ah" d="M670 54 678 59 670 64Z"/>
+
+        <rect class="fr d" x="678" y="16" width="192" height="86" rx="4"/>
+        <text class="bd" x="774" y="42" text-anchor="middle">Phase 4 · 공간·공유</text>
+        <text class="sm" x="774" y="64" text-anchor="middle">미니 키보드 빈자리 스캐너</text>
+        <text class="sm" x="774" y="82" text-anchor="middle">Markdown 표 ⌘C 즉시 복사</text>
+        <text class="sm dim" x="774" y="126" text-anchor="middle">게이트 4: v2.0 릴리스</text>
+      </svg>
+      <figcaption>
+        <p id="cap2">그림 2 KeyLens v2 4단계 마일스톤 및 릴리스 게이트</p>
+        <button type="button" class="btn" data-zoom>확대</button>
+      </figcaption>
+    </figure>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 2 Phase별 구현 범위, 수정·신규 파일 및 완료 기준</caption>
+        <thead><tr>
+          <th scope="col" class="num">단계</th>
+          <th scope="col">구현 항목</th>
+          <th scope="col">수정·신규 파일</th>
+          <th scope="col">완료 기준 (실 앱 확인)</th>
+          <th scope="col">최소 단위 테스트</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row" class="num">1</th>
+            <td><code>AXEnabled</code> 수집, "지금 가능" 토글, 초성·퍼지 검색, 수정키 4칩 필터, <code>↑↓</code> 선택 및 <code>↩</code> <code>AXPress</code> 실행</td>
+            <td><code>ShortcutModels</code>, <code>MenuShortcutReader</code>, <code>ShortcutFilter</code>, <code>HUDPanelController</code>, <code>HUDView</code></td>
+            <td>Safari·Finder에서 <code>ㅅㅌ</code> 검색 후 <code>↩</code>으로 실제 메뉴가 실행되고, 비활성 항목이 흐리게 구분된다.</td>
+            <td><code>ShortcutFilterTests</code> 확장</td>
+          </tr>
+          <tr>
+            <th scope="row" class="num">2</th>
+            <td>호출 단축키 변경 창, <code>SMAppService</code> 로그인 실행, PID별 메뉴 캐시·백그라운드 갱신, <code>symbolichotkeys</code> 인라인 충돌 배지</td>
+            <td>[신규] <code>SettingsStore</code>, <code>SettingsView</code>, <code>SystemShortcutReader</code> / [수정] <code>KeyLensApp</code>, <code>HotKeyRegistrar</code>, <code>HUDPanelController</code>, <code>HUDView</code></td>
+            <td>호출 키를 변경해 즉시 적용되고, Xcode에서 재호출 시 지연 없이 열리며, Spotlight 충돌 항목에 배지가 뜬다.</td>
+            <td><code>SystemShortcutReaderTests</code></td>
+          </tr>
+          <tr>
+            <th scope="row" class="num">3</th>
+            <td>실행 후 1.2초 근육 기억 토스트, 반복 검색 상위 3개 상단 고정, 외운 키 숨김·핀 고정, VS Code·Cursor·Zed·Ghostty 로컬 키맵 및 <code>.keyclu</code> 병합</td>
+            <td>[신규] <code>ShortcutPreferencesStore</code>, <code>CoachToastController</code>, <code>LocalKeymapLoader</code> / [수정] <code>HUDPanelController</code>, <code>HUDView</code></td>
+            <td><code>↩</code> 실행 직후 토스트가 1.2초간 뜨고, VS Code에서 사용자 <code>keybindings.json</code>이 메뉴와 함께 검색된다.</td>
+            <td><code>LocalKeymapLoaderTests</code></td>
+          </tr>
+          <tr>
+            <th scope="row" class="num">4</th>
+            <td>미니 ANSI 키보드 빈자리 스캐너 토글 뷰(점유·충돌·빈 키 시각화 및 키 역조회), 필터 결과 <code>⌘C</code> Markdown 표 복사</td>
+            <td>[신규] <code>KeyboardSlotAnalyzer</code>, <code>KeyboardMapView</code>, <code>MarkdownExporter</code> / [수정] <code>HUDPanelController</code>, <code>HUDView</code></td>
+            <td><code>⌘⌥</code> 선택 시 빈 키가 시각화되고 키 클릭으로 역조회되며, <code>⌘C</code>로 복사한 표가 Markdown 편집기에 정상 렌더링된다.</td>
+            <td><code>KeyboardAndExportTests</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>단계별 세부 작업 순서</h3>
+    <ol class="steps">
+      <li><b>Phase 1 — 핵심 탐색·실행 루프:</b> 먼저 <code>ShortcutModels</code>와 <code>ShortcutFormatter</code>에서 수정키 비트셋과 키 라벨을 분리 추출합니다. 이어서 <code>MenuShortcutReader</code>가 <code>kAXEnabledAttribute</code>와 실행 맵을 반환하도록 확장하고, <code>ShortcutFilter</code>에 초성·퍼지·수정키·활성 필터를 구현한 뒤 <code>HUDPanelController</code>와 <code>HUDView</code>에 <code>↑↓</code>/<code>↩</code> 실행 흐름을 붙입니다.</li>
+      <li><b>Phase 2 — 안정성·충돌 가시화:</b> <code>HotKeyRegistrar</code>를 동적 <code>HotKeyConfig</code> 기반으로 전환하고 <code>SettingsStore</code>·<code>SettingsView</code>를 메뉴바 메뉴에 연결합니다. 다음으로 <code>HUDPanelController</code>에 PID 스냅샷 캐시와 <code>requestToken</code> 비동기 갱신을 추가하고, <code>SystemShortcutReader</code>로 <code>com.apple.symbolichotkeys</code> 충돌 설명을 병합합니다.</li>
+      <li><b>Phase 3 — 학습·로컬 키맵 생태계:</b> <code>ShortcutPreferencesStore</code>로 번들 ID별 숨김·핀·실행 빈도를 로컬 JSON에 저장합니다. 실행 직후 <code>CoachToastController</code>를 띄워 근육 기억 루프를 완성하고, 마지막으로 <code>LocalKeymapLoader</code>를 연결해 개발자 도구 설정 파일과 <code>.keyclu</code> 확장을 <code>mtime</code> 캐시로 병합합니다.</li>
+      <li><b>Phase 4 — 공간 탐색·공유:</b> <code>KeyboardSlotAnalyzer</code>로 현재 앱의 수정키별 점유·충돌·여유 키를 계산하고 <code>KeyboardMapView</code> 토글 스트립을 HUD에 추가합니다. 이어서 <code>MarkdownExporter</code>와 검색창 선택 여부 판별 기반 <code>⌘C</code> 복사를 연결해 v2.0을 마무리합니다.</li>
+    </ol>
+  </section>
+
+  <section class="sec" id="c5">
+    <h2>핵심 기술 설계 및 엣지 케이스</h2>
+
+    <h3>1. <code>AXPress</code> 실행 타이밍과 포커스 복귀</h3>
+    <aside class="note note-info">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>참고</p>
+      <p>로컬 키맵(<code>.localKeymap</code>)이나 확장(<code>.customExtension</code>) 항목은 <code>AXUIElement</code>가 없으므로 <code>↩</code> 실행 대상에서 제외하고, 단축키 복사·안내만 수행합니다.</p>
+    </aside>
+    <p><b>닫힘 우선 실행 순서.</b> HUD가 키 윈도우로 열려 있는 상태에서 바로 <code>AXPress</code>를 호출하면 일부 앱이 메뉴 액션을 무시하거나 시트 창이 HUD 뒤에 가려집니다. 반드시 ① 선택 항목의 <code>AXUIElement</code>와 단축키 문자열 확보 → ② <code>panel.orderOut(nil)</code>로 HUD 닫기 → ③ 다음 런루프 틱(<code>DispatchQueue.main.async</code>)에서 <code>AXUIElementPerformAction(element, kAXPressAction)</code> 호출 → ④ 성공 시 <code>CoachToastController</code> 표시 순서로 처리합니다.</p>
+
+    <h3>2. PID 메뉴 캐시와 레이스 컨디션 차단</h3>
+    <p><b>단조 증가 요청 토큰.</b> 앱 A에서 HUD를 연 직후 빠르게 닫고 앱 B에서 다시 열면, 앱 A의 백그라운드 <code>AX</code> 수집이 늦게 끝나 앱 B의 HUD를 덮어쓰는 레이스 컨디션이 발생할 수 있습니다. <code>HUDPanelController</code>에 <code>private var requestToken = 0</code>을 두고 <code>show()</code>마다 증가시킨 뒤, 백그라운드 수집 완료 시 <code>token == self.requestToken &amp;&amp; self.isVisible</code>일 때만 <code>HUDState</code>와 캐시를 갱신합니다. 또한 <code>AXUIElementSetMessagingTimeout(appElement, 1.0)</code>을 설정해 응답 없는 앱 때문에 수집 스레드가 영구 정지하지 않게 막습니다.</p>
+
+    <h3>3. <code>com.apple.symbolichotkeys</code> 파싱 및 정규화</h3>
+    <p><b>읽기 전용 표준 매핑.</b> macOS 시스템 단축키는 <code>~/Library/Preferences/com.apple.symbolichotkeys.plist</code>의 <code>AppleSymbolicHotKeys</code> 딕셔너리에 저장됩니다. <code>enabled == true</code>이고 <code>value.type == "standard"</code>인 항목의 <code>parameters</code> 배열(<code>[ascii, virtualKeyCode, modifierFlags]</code>)만 읽어 <code>ShortcutFormatter</code>와 동일한 <code>(ShortcutModifiers, keyLabel)</code>로 정규화합니다. 주요 시스템 ID(예: <code>64</code> Spotlight, <code>60</code>/<code>61</code> 입력 소스 전환, <code>28</code>~<code>31</code> 스크린샷, <code>32</code>~<code>36</code> Mission Control)에 한글 이름을 매핑해 충돌 배지에 원인까지 표시합니다.</p>
+
+    <h3>4. 개발자 로컬 키맵 파서와 <code>mtime</code> 캐시</h3>
+    <p><b>1차 지원 범위 고정.</b> <code>LocalKeymapLoader</code>는 번들 ID와 기본 설정 파일 경로가 명확한 4개 도구와 <code>.keyclu</code>만 먼저 지원합니다. 파일의 <code>URLResourceKey.contentModificationDateKey</code>가 직전 파싱과 같으면 메모리 결과를 재사용하고, 파일이 없거나 문법 오류가 있으면 예외를 던지지 않고 빈 배열로 조용히 건너뜁니다.</p>
+    <ul>
+      <li><b>VS Code / Cursor:</b> <code>~/Library/Application Support/{Code,Cursor}/User/keybindings.json</code> — <code>//</code>·<code>/* */</code> 주석과 후행 쉼표(trailing comma)를 최소 전처리한 뒤 <code>JSONSerialization</code>으로 <code>key</code>·<code>command</code> 추출(음수 바인딩 <code>-command</code> 제외).</li>
+      <li><b>Zed:</b> <code>~/.config/zed/keymap.json</code> — JSONC 전처리 후 <code>bindings</code> 객체의 <code>"키": "액션"</code> 추출.</li>
+      <li><b>Ghostty:</b> <code>~/.config/ghostty/config</code> 및 <code>~/Library/Application Support/com.mitchellh.ghostty/config</code> — <code>keybind = 조합=액션</code> 라인만 파싱.</li>
+      <li><b>JetBrains IDE:</b> <code>~/Library/Application Support/JetBrains/*/keymaps/*.xml</code> — <code>&lt;action id="..."&gt;&lt;keyboard-shortcut first-keystroke="..."/&gt;</code> XML 요소만 Foundation <code>XMLParser</code>로 파싱.</li>
+      <li><b>KeyClu 호환 확장:</b> <code>~/Library/Application Support/KeyLens/extensions/*.keyclu</code> — 번들 ID 키 아래 그룹·항목 배열 직접 디코딩.</li>
+    </ul>
+
+    <h3>5. HUD 내 <code>⌘C</code> 복사 충돌 방지</h3>
+    <aside class="note note-caution">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-caution"/></svg>주의</p>
+      <p>검색창에 텍스트가 드래그 선택되어 있을 때 <code>⌘C</code>를 가로채면 일반적인 검색어 복사가 깨집니다.</p>
+    </aside>
+    <p><b>선택 영역 우선 판별.</b> <code>localKeyMonitor</code>에서 <code>⌘C</code> 입력을 받았을 때 현재 <code>firstResponder</code>인 <code>NSTextView</code>(필드 에디터)의 <code>selectedRange().length &gt; 0</code>이면 이벤트를 그대로 시스템에 넘겨 텍스트 복사를 허용합니다. 선택된 텍스트가 없을 때만 현재 필터링된 <code>[ShortcutGroup]</code>을 <code>MarkdownExporter</code>로 변환해 <code>NSPasteboard.general</code>에 쓰고 푸터에 1초간 "표 복사됨"을 표시합니다.</p>
+  </section>
+
+  <section class="sec" id="c6">
+    <h2>최소 테스트 및 실 앱 검증 전략</h2>
+    <p><b>과도한 테스트 금지.</b> <mark>단위 테스트는 입출력이 명확한 순수 변환·필터·파서 함수에만 작성</mark>하고, <code>AXUIElement</code>·<code>NSPanel</code>·<code>SMAppService</code>를 감싸는 모킹 프로토콜이나 UI 스냅샷 테스트는 도입하지 않습니다.</p>
+
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 3 영역별 검증 방식과 테스트 제한 기준</caption>
+        <thead><tr>
+          <th scope="col">대상 모듈</th>
+          <th scope="col">검증 방식</th>
+          <th scope="col">포함 기준 (핵심 케이스만)</th>
+          <th scope="col">금지 항목</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row"><code>ShortcutFilter</code></th>
+            <td>단위 테스트 (Swift Testing)</td>
+            <td>초성 매칭(<code>ㅅㅌ</code>), 약어 퍼지(<code>nt</code>), <code>availableOnly</code>, 수정키 칩 조합, 숨김 키 제외</td>
+            <td>구현 내부 점수 상수 고정 테스트, 무의미한 조합 폭증</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>SystemShortcutReader</code></th>
+            <td>단위 테스트 (Swift Testing)</td>
+            <td>표준 plist 딕셔너리 파싱, <code>enabled == false</code> 제외, 대표 시스템 ID 이름 매핑</td>
+            <td>실제 사용자 홈 plist 파일에 의존하는 환경 종속 테스트</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>LocalKeymapLoader</code></th>
+            <td>단위 테스트 (Swift Testing)</td>
+            <td>VS Code JSONC(주석·음수 바인딩), Zed, Ghostty, <code>.keyclu</code> 정상·손상 입력 처리</td>
+            <td>파일 시스템 감시자 모킹, 가짜 홈 디렉터리 통합 시뮬레이션</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>KeyboardSlotAnalyzer</code> · <code>MarkdownExporter</code></th>
+            <td>단위 테스트 (Swift Testing)</td>
+            <td>수정키별 점유·충돌·빈 키 분류, 파이프(<code>|</code>) 이스케이프 포함 표 포맷</td>
+            <td>UI 레이아웃 좌표·스냅샷 테스트</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>AXPress</code> · 캐시 · 코치 토스트 · 설정 창</th>
+            <td>실 앱 수동 검증</td>
+            <td>Finder·Safari·Xcode·VS Code·Ghostty 5개 앱에서 단계별 완료 기준 직접 확인</td>
+            <td><code>AXUIElement</code> / <code>NSPanel</code> 모킹 래퍼 도입</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>실 앱 통합 점검 체크리스트 (단계 종료 시 필수)</h3>
+    <ul>
+      <li><b>Finder · Safari (표준 AppKit 메뉴):</b> 초성 검색 → <code>↑↓</code> 이동 → <code>↩</code> 실행 → 1.2초 코치 토스트 노출 → <code>AXEnabled</code> 비활성 항목 구분 확인.</li>
+      <li><b>Xcode (대형 메뉴 트리):</b> 첫 호출 후 재호출 시 PID 캐시 즉시 표시 및 백그라운드 갱신 깜빡임 없음 확인.</li>
+      <li><b>Visual Studio Code · Ghostty (비메뉴·로컬 키맵):</b> 로컬 설정 파일 편집 직후 HUD 재호출 시 <code>mtime</code> 감지로 변경된 단축키가 즉시 반영되는지 확인.</li>
+      <li><b>시스템 충돌 시나리오:</b> <code>⌘Space</code>(Spotlight) 또는 <code>⌃Space</code>(입력기 전환)와 겹치는 앱 단축키에 인라인 충돌 배지가 정확히 뜨는지 확인.</li>
+      <li><b>풀스크린 · 다중 디스플레이:</b> 풀스크린 앱 위에서 HUD와 코치 토스트가 스페이스 전환 없이 현재 화면에 뜨는지 확인.</li>
+    </ul>
+  </section>
+
+  <section class="sec" id="c7">
+    <h2>리스크 및 착수 전 확인 항목</h2>
+
+    <aside class="note note-danger">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-danger"/></svg>경고</p>
+      <p>일부 Electron·Java 기반 앱은 <code>AXUIElement</code> 질의 응답이 느리거나 일시 정지할 수 있습니다. <code>AXUIElementSetMessagingTimeout</code>(1.0초)을 반드시 적용하고, 백그라운드 수집에서 오류가 발생하더라도 직전 캐시나 로컬 키맵 결과를 보존해야 HUD가 멈추지 않습니다.</p>
+    </aside>
+
+    <aside class="note note-caution">
+      <p class="note-title"><svg class="ic" aria-hidden="true"><use href="#i-caution"/></svg>주의</p>
+      <p><code>SMAppService.mainApp</code>은 <code>/Applications</code>에 배치된 정상 <code>.app</code> 번들에서만 안정적으로 동작합니다. 개발 중 <code>swift run</code> 바이너리에서는 등록 실패가 정상 동작이므로 오류 메시지를 무시하지 말고 설정 화면에 간단한 상태 안내만 표시합니다.</p>
+    </aside>
+    <p><b>코드 서명과 권한 일관성.</b> 기존과 동일하게 비샌드박스 <code>.app</code> 번들로 빌드하며, 로컬 재빌드 시 ad-hoc 서명 해시 변경으로 접근성 권한이 초기화될 수 있으므로 Phase 2 이후 릴리스용 개발자 서명 또는 일관된 로컬 인증서 사용을 권장합니다.</p>
+
+    <h3>착수 전 확정 항목</h3>
+    <div class="tbl-wrap">
+      <table>
+        <caption>표 4 Phase 1 착수 전 확인하거나 기본값으로 확정할 항목</caption>
+        <thead><tr>
+          <th scope="col">항목</th>
+          <th scope="col">제안 기본값</th>
+          <th scope="col">현재 상태</th>
+          <th scope="col">비고</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row">기본 글로벌 호출 단축키</th>
+            <td><code>⌘⇧/</code> 유지 (Phase 2에서 변경 가능)</td>
+            <td>확정</td>
+            <td>사용자 확인 완료</td>
+          </tr>
+          <tr>
+            <th scope="row">로컬 키맵 1차 지원 도구</th>
+            <td>VS Code · Cursor · Zed · Ghostty · JetBrains IDE + <code>.keyclu</code></td>
+            <td>확정</td>
+            <td>JetBrains XML keymap 포함 (Foundation <code>XMLParser</code> 사용)</td>
+          </tr>
+          <tr>
+            <th scope="row">근육 기억 토스트 및 실행 동작</th>
+            <td><code>↩</code> 즉시 실행(<code>AXPress</code>) + 1.2초 클릭 투과 토스트</td>
+            <td>확정</td>
+            <td>과도한 옵션화를 피하기 위해 토스트 시간 설정 UI는 두지 않음</td>
+          </tr>
+          <tr>
+            <th scope="row">사용자 상태 저장 경로</th>
+            <td><code>~/Library/Application Support/KeyLens/</code></td>
+            <td>제안 기본값</td>
+            <td><code>state.json</code>(핀·숨김·빈도) 및 <code>extensions/*.keyclu</code> 보관</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>자주 묻는 기술 질문</h3>
+    <details class="qa">
+      <summary>4개 Phase를 한꺼번에 구현하지 않고 나누는 이유는 무엇인가요?</summary>
+      <div class="ans"><p><b>실사용 피드백으로 불필요한 복잡도를 걸러내기 위해서입니다.</b> Phase 1만 완료해도 검색·초성·수정키 필터·즉시 실행이 모두 동작하므로 실제 작업에서 즉시 체감할 수 있고, Phase 2의 PID 캐시나 Phase 3의 로컬 키맵도 실제 앱 지연과 사용 패턴을 확인하며 최소 코드로 다듬을 수 있습니다.</p></div>
+    </details>
+    <details class="qa">
+      <summary><code>AXUIElement</code>를 캐싱하면 앱 메뉴가 동적으로 바뀔 때 오래된 항목이 실행되지 않나요?</summary>
+      <div class="ans"><p><b>캐시는 화면 표시용 값 데이터(<code>[ShortcutGroup]</code>)만 보관하고 실행 참조는 최신 수집본을 씁니다.</b> 캐시 스냅샷이 먼저 화면에 뜬 뒤 수십 밀리초 안에 백그라운드 수집이 완료되면 최신 <code>[UUID: AXUIElement]</code> 맵으로 교체됩니다. 만약 교체 전에 <code>↩</code>을 눌러 참조가 만료된 경우에도 앱 크래시 없이 조용히 무시하거나 메뉴 경로로 1회 재탐색합니다.</p></div>
+    </details>
+    <details class="qa">
+      <summary>호출 단축키 녹화 UI를 외부 라이브러리(<code>KeyboardShortcuts</code> 등) 없이 구현할 수 있나요?</summary>
+      <div class="ans"><p><b>네, <code>NSEvent.addLocalMonitorForEvents(matching: .keyDown)</code> 40줄 내외로 충분합니다.</b> 설정 창이 열려 있고 녹화 버튼이 활성화된 동안에만 다음 키 입력 1회의 <code>keyCode</code>와 <code>modifierFlags</code>(최소 1개 수정키 필수)를 캡처해 <code>UserDefaults</code>에 저장하고 <code>HotKeyRegistrar</code>를 재등록하면 외부 패키지 의존성 0을 그대로 지킬 수 있습니다.</p></div>
+    </details>
+  </section>
+
+</main>
+
+<footer class="doc-foot">
+  <p>KeyLens v2 기능 확장 구현 계획서 · KL-PLAN-2612-02 · 2026-12-09</p>
+</footer>
+
+<dialog class="dlg" id="dlg" aria-labelledby="dlg-t">
+  <div class="dlg-head">
+    <p class="dlg-title" id="dlg-t"></p>
+    <form method="dialog"><button type="submit" class="btn">닫기</button></form>
+  </div>
+  <div class="dlg-body"></div>
+</dialog>
+
+<script>
+/*SCRIPT*/
+</script>
+</body>
+</html>
