@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @main
 struct KeyLensApp {
@@ -14,18 +15,44 @@ struct KeyLensApp {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var openMenuItem: NSMenuItem?
     private var hudController: HUDPanelController?
     private var hotKeyRegistrar: HotKeyRegistrar?
+    private var settingsStore: SettingsStore?
+    private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let settingsStore = SettingsStore()
+        self.settingsStore = settingsStore
+
         let hudController = HUDPanelController()
+        hudController.updateHotKeyDisplay(settingsStore.hotKey.displayString)
         self.hudController = hudController
 
         let registrar = HotKeyRegistrar { [weak hudController] in
             hudController?.toggle()
         }
-        registrar.register()
+        if !registrar.register(config: settingsStore.hotKey) {
+            settingsStore.hotKeyErrorMessage = "'\(settingsStore.hotKey.displayString)' 단축키 등록에 실패했습니다. 다른 앱과 충돌할 수 있습니다."
+        }
         hotKeyRegistrar = registrar
+
+        settingsStore.onApplyHotKey = { [weak self] config in
+            guard let self, let registrar = self.hotKeyRegistrar else { return false }
+            let ok = registrar.register(config: config)
+            if ok {
+                self.updateHotKeyLabels(config.displayString)
+            }
+            return ok
+        }
+        settingsStore.onRecordingStateChanged = { [weak self] isRecording in
+            guard let self, let registrar = self.hotKeyRegistrar else { return }
+            if isRecording {
+                registrar.unregister()
+            } else if let current = self.settingsStore?.hotKey {
+                registrar.register(config: current)
+            }
+        }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
@@ -34,9 +61,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
 
-        let openItem = NSMenuItem(title: "HUD 열기 (⌘⇧/)", action: #selector(openHUD), keyEquivalent: "")
+        let openItem = NSMenuItem(
+            title: "HUD 열기 (\(settingsStore.hotKey.displayString))",
+            action: #selector(openHUD),
+            keyEquivalent: ""
+        )
         openItem.target = self
         menu.addItem(openItem)
+        openMenuItem = openItem
+
+        let settingsItem = NSMenuItem(title: "설정...", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
@@ -57,8 +93,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hudController?.toggle()
     }
 
+    @objc private func openSettings() {
+        guard let settingsStore else { return }
+        if settingsWindow == nil {
+            let hosting = NSHostingController(rootView: SettingsView(store: settingsStore))
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "KeyLens 설정"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        settingsStore.refreshLaunchAtLoginStatus()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc private func quit() {
         NSApplication.shared.terminate(nil)
+    }
+
+    private func updateHotKeyLabels(_ displayString: String) {
+        openMenuItem?.title = "HUD 열기 (\(displayString))"
+        hudController?.updateHotKeyDisplay(displayString)
     }
 
     private func makeStatusBarIcon() -> NSImage {

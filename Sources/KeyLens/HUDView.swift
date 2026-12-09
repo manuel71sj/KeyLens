@@ -323,7 +323,7 @@ struct HUDView: View {
 
     private var footerView: some View {
         HStack {
-            Text("↑↓ 이동 · ↩ 실행 · Esc · ⌘⇧/ · 외부 클릭으로 닫기")
+            Text("↑↓ 이동 · ↩ 실행 · Esc · \(state.hotKeyDisplay) · 외부 클릭으로 닫기")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()

@@ -14,6 +14,7 @@ final class HUDState {
     var isAccessibilityTrusted = true
     var targetAppName = ""
     var targetAppIcon: NSImage?
+    var hotKeyDisplay = HotKeyConfig.default.displayString
     var shortcutGroups: [ShortcutGroup] = []
 
     var totalShortcutCount: Int {
@@ -131,6 +132,10 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool {
         panel.isVisible
+    }
+
+    func updateHotKeyDisplay(_ display: String) {
+        state.hotKeyDisplay = display
     }
 
     func toggle() {

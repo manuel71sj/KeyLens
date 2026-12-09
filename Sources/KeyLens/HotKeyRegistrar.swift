@@ -16,7 +16,7 @@ final class HotKeyRegistrar {
     }
 
     @discardableResult
-    func register() -> Bool {
+    func register(config: HotKeyConfig = .default) -> Bool {
         unregister()
 
         var eventType = EventTypeSpec(
@@ -67,8 +67,8 @@ final class HotKeyRegistrar {
 
         let id = EventHotKeyID(signature: Self.signature, id: Self.hotKeyID)
         let registerStatus = RegisterEventHotKey(
-            UInt32(kVK_ANSI_Slash),
-            UInt32(cmdKey | shiftKey),
+            config.keyCode,
+            config.normalizedModifiers,
             id,
             GetApplicationEventTarget(),
             0,
@@ -76,7 +76,7 @@ final class HotKeyRegistrar {
         )
 
         guard registerStatus == noErr else {
-            Self.logger.error("Failed to register ⌘⇧/ hot key: \(registerStatus)")
+            Self.logger.error("Failed to register \(config.displayString, privacy: .public) hot key: \(registerStatus)")
             unregister()
             return false
         }
