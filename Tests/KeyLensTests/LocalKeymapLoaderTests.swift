@@ -136,4 +136,27 @@ struct LocalKeymapLoaderTests {
         #expect(LocalKeymapLoader.parseKeyCluExtension(Data(validJSON.utf8), bundleID: "com.other.app").isEmpty)
         #expect(LocalKeymapLoader.parseKeyCluExtension(Data("{ broken".utf8), bundleID: "com.example.tool").isEmpty)
     }
+
+    @Test func parsesOfficialKeyCluFormatWithModifierStringAndKeyCode() {
+        let json = """
+        {
+            "com.apple.finder": {
+                "Hotkeys": [
+                    ["Open Selection", "command", 125],
+                    ["Show/Hide dot files", "shift+command", 47],
+                    ["Unassigned", "", -1]
+                ]
+            }
+        }
+        """
+
+        let groups = LocalKeymapLoader.parseKeyCluExtension(Data(json.utf8), bundleID: "com.apple.finder")
+        #expect(groups.count == 1)
+        #expect(groups[0].title == "Hotkeys")
+        #expect(groups[0].items.count == 2)
+        #expect(groups[0].items[0].title == "Open Selection")
+        #expect(groups[0].items[0].shortcut == "⌘↓")
+        #expect(groups[0].items[1].title == "Show/Hide dot files")
+        #expect(groups[0].items[1].shortcut == "⇧⌘.")
+    }
 }

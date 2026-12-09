@@ -283,6 +283,25 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
                         bundleID: bundleIDToRefresh
                     )
                 }
+
+                Task.detached(priority: .utility) { [weak self] in
+                    guard await LocalKeymapLoader.shared.syncKeyCluExtensionIfNeeded(forBundleID: bundleID) else {
+                        return
+                    }
+                    let updatedLocalGroups = LocalKeymapLoader.shared.loadGroups(forBundleID: bundleID)
+                    await MainActor.run {
+                        guard let self, self.requestToken == token, self.isVisible else {
+                            return
+                        }
+                        self.applyCollectionResult(
+                            result,
+                            localGroups: updatedLocalGroups,
+                            systemShortcuts: systemShortcuts,
+                            forPID: pidToRefresh,
+                            bundleID: bundleID
+                        )
+                    }
+                }
             }
         }
     }

@@ -82,9 +82,60 @@ nonisolated final class LocalKeymapLoader: Sendable {
         "close_bracket": "]",
     ]
 
+    private struct KeyCluSyncState: Codable {
+        var checkedBundleIDs: Set<String> = []
+    }
+
+    private static let keyCluTreeAPIURL = URL(
+        string: "https://api.github.com/repos/Anze/KeyCluExtensions/git/trees/main?recursive=1"
+    )!
+    private static let keyCluRawBaseURL = "https://raw.githubusercontent.com/Anze/KeyCluExtensions/main/"
+
     private let cache = OSAllocatedUnfairLock<[CacheKey: CacheEntry]>(initialState: [:])
+    private let syncLock = OSAllocatedUnfairLock<KeyCluSyncState?>(initialState: nil)
+    private let remoteIndexLock = OSAllocatedUnfairLock<[String: Data]?>(initialState: nil)
 
     init() {}
+
+    /// Fetches a matching `.keyclu` file from `Anze/KeyCluExtensions` once per bundle ID on first use.
+    /// Returns `true` if a new `.keyclu` file was saved locally.
+    func syncKeyCluExtensionIfNeeded(forBundleID bundleID: String) async -> Bool {
+        guard !bundleID.isEmpty else { return false }
+
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let syncFileURL = home.appendingPathComponent("Library/Application Support/KeyLens/keyclu-sync.json")
+        let alreadyChecked = loadSyncState(from: syncFileURL).checkedBundleIDs.contains(bundleID)
+        if alreadyChecked {
+            return false
+        }
+
+        let extensionsDir = home.appendingPathComponent("Library/Application Support/KeyLens/extensions")
+        let targetFile = extensionsDir.appendingPathComponent("\(Self.sanitizedFilename(bundleID)).keyclu")
+        if FileManager.default.fileExists(atPath: targetFile.path) {
+            markBundleChecked(bundleID, syncFileURL: syncFileURL)
+            return false
+        }
+
+        guard let fetched = await fetchRemoteKeyCluIndex() else {
+            return false
+        }
+
+        if let matchedData = fetched.index[bundleID] {
+            do {
+                try FileManager.default.createDirectory(at: extensionsDir, withIntermediateDirectories: true)
+                try matchedData.write(to: targetFile, options: .atomic)
+                markBundleChecked(bundleID, syncFileURL: syncFileURL)
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        if fetched.isComplete {
+            markBundleChecked(bundleID, syncFileURL: syncFileURL)
+        }
+        return false
+    }
 
     /// Loads local keymap and `.keyclu` extension shortcut groups for the given bundle identifier.
     func loadGroups(forBundleID bundleID: String) -> [ShortcutGroup] {
@@ -359,25 +410,15 @@ nonisolated final class LocalKeymapLoader: Sendable {
             for rawEntry in entries {
                 guard let tuple = rawEntry as? [Any],
                       tuple.count >= 3,
-                      let rawName = tuple[0] as? String,
-                      let rawModifiers = tuple[1] as? [String],
-                      let rawKey = tuple[2] as? String else {
+                      let rawName = tuple[0] as? String else {
                     continue
                 }
 
                 let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { continue }
 
-                var modifiers: ShortcutModifiers = []
-                var validModifiers = true
-                for modToken in rawModifiers {
-                    guard let mod = parseModifierToken(modToken) else {
-                        validModifiers = false
-                        break
-                    }
-                    modifiers.insert(mod)
-                }
-                guard validModifiers, let keyLabel = normalizeKeyToken(rawKey) else {
+                guard let modifiers = parseKeyCluModifiers(tuple[1]),
+                      let keyLabel = parseKeyCluKey(tuple[2]) else {
                     continue
                 }
 
@@ -400,6 +441,129 @@ nonisolated final class LocalKeymapLoader: Sendable {
         }
 
         return groups
+    }
+
+    private static func parseKeyCluModifiers(_ raw: Any) -> ShortcutModifiers? {
+        let tokens: [String]
+        if let array = raw as? [String] {
+            tokens = array
+        } else if let str = raw as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            tokens = trimmed.isEmpty
+                ? []
+                : trimmed.split(separator: "+").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        } else {
+            return nil
+        }
+
+        var modifiers: ShortcutModifiers = []
+        for token in tokens where !token.isEmpty {
+            guard let mod = parseModifierToken(token) else {
+                return nil
+            }
+            modifiers.insert(mod)
+        }
+        return modifiers
+    }
+
+    private static func parseKeyCluKey(_ raw: Any) -> String? {
+        if let str = raw as? String {
+            return normalizeKeyToken(str)
+        }
+        if let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() {
+            let code = num.intValue
+            guard code >= 0 else { return nil }
+            let label = HotKeyConfig.keyLabel(for: UInt32(code))
+            return label.hasPrefix("Key(") ? nil : label
+        }
+        return nil
+    }
+
+    private func loadSyncState(from url: URL) -> KeyCluSyncState {
+        if let cached = syncLock.withLock({ $0 }) {
+            return cached
+        }
+        let loaded: KeyCluSyncState
+        if let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(KeyCluSyncState.self, from: data) {
+            loaded = decoded
+        } else {
+            loaded = KeyCluSyncState()
+        }
+        syncLock.withLock { $0 = loaded }
+        return loaded
+    }
+
+    private func markBundleChecked(_ bundleID: String, syncFileURL: URL) {
+        let updated = syncLock.withLock { state -> KeyCluSyncState in
+            var next = state ?? KeyCluSyncState()
+            next.checkedBundleIDs.insert(bundleID)
+            state = next
+            return next
+        }
+        do {
+            let dir = syncFileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(updated)
+            try data.write(to: syncFileURL, options: .atomic)
+        } catch {
+            // Non-fatal: will retry on next launch if write fails.
+        }
+    }
+
+    private func fetchRemoteKeyCluIndex() async -> (index: [String: Data], isComplete: Bool)? {
+        if let cached = remoteIndexLock.withLock({ $0 }) {
+            return (cached, true)
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 10
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        var treeRequest = URLRequest(url: Self.keyCluTreeAPIURL)
+        treeRequest.setValue("KeyLens", forHTTPHeaderField: "User-Agent")
+
+        guard let (treeData, treeResponse) = try? await session.data(for: treeRequest),
+              (treeResponse as? HTTPURLResponse)?.statusCode == 200,
+              let treeJSON = try? JSONSerialization.jsonObject(with: treeData) as? [String: Any],
+              let entries = treeJSON["tree"] as? [[String: Any]] else {
+            return nil
+        }
+
+        let paths = entries.compactMap { entry -> String? in
+            guard let path = entry["path"] as? String, path.hasSuffix(".keyclu") else { return nil }
+            return path
+        }
+
+        var index: [String: Data] = [:]
+        var isComplete = true
+        for path in paths {
+            guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let url = URL(string: Self.keyCluRawBaseURL + encoded),
+                  let (fileData, fileResponse) = try? await session.data(from: url),
+                  (fileResponse as? HTTPURLResponse)?.statusCode == 200 else {
+                isComplete = false
+                continue
+            }
+            guard let root = try? JSONSerialization.jsonObject(with: fileData) as? [String: Any] else {
+                continue
+            }
+            for bundleID in root.keys where !bundleID.isEmpty {
+                index[bundleID] = fileData
+            }
+        }
+
+        let finalIndex = index
+        if isComplete {
+            remoteIndexLock.withLock { $0 = finalIndex }
+        }
+        return (finalIndex, isComplete)
+    }
+
+    private static func sanitizedFilename(_ bundleID: String) -> String {
+        bundleID.replacingOccurrences(of: "/", with: "_")
     }
 
     // MARK: - Caching & File Discovery
