@@ -1,0 +1,33 @@
+# v1.0.0 형식의 태그를 push하면 빌드해서 릴리즈 노트와 함께 Releases에 등록한다
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: main에 있는 커밋인지 확인
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: 테스트 및 빌드
+        run: |
+          swift test
+          scripts/build-app.sh release "${GITHUB_REF_NAME#v}"
+          ditto -c -k --keepParent build/KeyLens.app "KeyLens-$GITHUB_REF_NAME.zip"
+
+      - name: 릴리즈 등록
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" "KeyLens-$GITHUB_REF_NAME.zip" --title "$GITHUB_REF_NAME" --notes-file notes.md
