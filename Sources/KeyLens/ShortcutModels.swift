@@ -44,7 +44,14 @@ nonisolated struct FilterOptions: Sendable {
     var hiddenKeys: Set<String> = []
 }
 
-/// A single shortcut collected from an application's menu bar.
+/// Origin of a shortcut item shown in the HUD.
+nonisolated enum ShortcutSource: Hashable, Sendable {
+    case menuBar
+    case localKeymap(appLabel: String)
+    case customExtension
+}
+
+/// A single shortcut collected from an application's menu bar or local keymap.
 nonisolated struct ShortcutItem: Identifiable, Sendable {
     let id: UUID
     let title: String
@@ -54,6 +61,7 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
     let keyLabel: String
     let isEnabled: Bool
     let conflictDescription: String?
+    let source: ShortcutSource
 
     init(
         id: UUID = UUID(),
@@ -63,7 +71,8 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
         modifiers: ShortcutModifiers? = nil,
         keyLabel: String? = nil,
         isEnabled: Bool = true,
-        conflictDescription: String? = nil
+        conflictDescription: String? = nil,
+        source: ShortcutSource = .menuBar
     ) {
         let parsed = ShortcutFormatter.parseShortcut(shortcut)
         self.id = id
@@ -74,6 +83,7 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
         self.keyLabel = keyLabel ?? parsed.keyLabel
         self.isEnabled = isEnabled
         self.conflictDescription = conflictDescription
+        self.source = source
     }
 
     var normalizedCombo: ShortcutCombo {
@@ -89,7 +99,8 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
             modifiers: modifiers,
             keyLabel: keyLabel,
             isEnabled: isEnabled,
-            conflictDescription: description
+            conflictDescription: description,
+            source: source
         )
     }
 
@@ -120,5 +131,9 @@ nonisolated struct ShortcutGroup: Identifiable, Sendable {
         self.id = id
         self.title = title
         self.items = items
+    }
+
+    var source: ShortcutSource {
+        items.first?.source ?? .menuBar
     }
 }

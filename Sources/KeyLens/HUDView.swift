@@ -324,9 +324,14 @@ struct HUDView: View {
 
     private func categorySection(_ group: ShortcutGroup) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(group.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(group.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                sourceBadge(for: group.source)
+            }
 
             Divider()
 
@@ -402,6 +407,28 @@ struct HUDView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func sourceBadge(for source: ShortcutSource) -> some View {
+        switch source {
+        case .menuBar:
+            EmptyView()
+        case .localKeymap:
+            Text("로컬 키맵")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.blue)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(.blue.opacity(0.14), in: Capsule())
+        case .customExtension:
+            Text("확장")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.purple)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(.purple.opacity(0.14), in: Capsule())
+        }
     }
 
     private func emptyStateView(symbol: String, message: String) -> some View {

@@ -112,7 +112,9 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     private let preferencesStore = ShortcutPreferencesStore()
     private let coachToast = CoachToastController()
     private var axElementsByID: [UUID: AXUIElement] = [:]
-    private var cachedGroupsByPID: [pid_t: [ShortcutGroup]] = [:]
+    private var cachedMenuGroupsByPID: [pid_t: [ShortcutGroup]] = [:]
+    private var cachedLocalGroupsByBundleID: [String: [ShortcutGroup]] = [:]
+    private var cachedSystemShortcuts: [ShortcutCombo: String] = [:]
     private var requestToken = 0
     private var activeCollectionTask: Task<Void, Never>?
     private var localKeyMonitor: Any?
@@ -203,15 +205,23 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         axElementsByID = [:]
 
         var pidToRefresh: pid_t?
+        var bundleIDToRefresh = ""
         if trusted, let targetApp, targetApp.processIdentifier != currentPID {
             let pid = targetApp.processIdentifier
+            let rawBundleID = targetApp.bundleIdentifier ?? ""
             let bundleID = targetApp.bundleIdentifier ?? targetApp.localizedName ?? ""
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetBundleID = bundleID
             state.targetAppIcon = targetApp.icon
             syncPreferences(for: bundleID)
-            if let cachedGroups = cachedGroupsByPID[pid] {
-                state.shortcutGroups = cachedGroups
+            let cachedMenu = cachedMenuGroupsByPID[pid]
+            let cachedLocal = cachedLocalGroupsByBundleID[bundleID]
+            if cachedMenu != nil || cachedLocal != nil {
+                let merged = (cachedMenu ?? []) + (cachedLocal ?? [])
+                state.shortcutGroups = SystemShortcutReader.annotateConflicts(
+                    merged,
+                    systemShortcuts: cachedSystemShortcuts
+                )
                 state.isLoading = false
             } else {
                 state.shortcutGroups = []
@@ -219,6 +229,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
             }
             state.isRefreshing = true
             pidToRefresh = pid
+            bundleIDToRefresh = rawBundleID
         } else if let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetBundleID = targetApp.bundleIdentifier ?? ""
@@ -248,15 +259,23 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         installEventMonitors()
 
         if let pidToRefresh {
+            let bundleID = bundleIDToRefresh
             activeCollectionTask = Task.detached(priority: .userInitiated) { [weak self] in
                 let result = MenuShortcutReader.readShortcuts(forPID: pidToRefresh)
+                let localGroups = LocalKeymapLoader.shared.loadGroups(forBundleID: bundleID)
                 let systemShortcuts = SystemShortcutReader.loadSystemShortcuts()
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.requestToken == token, self.isVisible else {
                         return
                     }
-                    self.applyCollectionResult(result, systemShortcuts: systemShortcuts, forPID: pidToRefresh)
+                    self.applyCollectionResult(
+                        result,
+                        localGroups: localGroups,
+                        systemShortcuts: systemShortcuts,
+                        forPID: pidToRefresh,
+                        bundleID: bundleIDToRefresh
+                    )
                 }
             }
         }
@@ -276,21 +295,31 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
 
     private func applyCollectionResult(
         _ result: MenuCollectionResult,
+        localGroups: [ShortcutGroup],
         systemShortcuts: [ShortcutCombo: String],
-        forPID pid: pid_t
+        forPID pid: pid_t,
+        bundleID: String
     ) {
         state.isLoading = false
         state.isRefreshing = false
-        guard result.isComplete else { return }
+        cachedSystemShortcuts = systemShortcuts
 
+        if result.isComplete {
+            cachedMenuGroupsByPID[pid] = result.groups
+        }
+        if !bundleID.isEmpty {
+            cachedLocalGroupsByBundleID[bundleID] = localGroups
+        }
+
+        let menuGroups = cachedMenuGroupsByPID[pid] ?? []
+        let mergedGroups = menuGroups + localGroups
         let annotatedGroups = SystemShortcutReader.annotateConflicts(
-            result.groups,
+            mergedGroups,
             systemShortcuts: systemShortcuts
         )
         let previousSelected = state.selectedItem.map { ($0.fullPath, $0.shortcut) }
-        cachedGroupsByPID[pid] = annotatedGroups
         state.shortcutGroups = annotatedGroups
-        axElementsByID = result.elementsByID
+        axElementsByID = result.isComplete ? result.elementsByID : [:]
 
         if let previousSelected,
            let matched = state.flatFilteredItems.first(where: {
