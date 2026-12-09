@@ -8,6 +8,7 @@ final class HUDState {
     var focusToken = 0
     var isAccessibilityTrusted = true
     var targetAppName = ""
+    var targetAppIcon: NSImage?
     var shortcutGroups: [ShortcutGroup] = []
 
     var totalShortcutCount: Int {
@@ -26,124 +27,6 @@ private final class KeyableHUDPanel: NSPanel {
     }
 }
 
-private struct HUDShellView: View {
-    @Bindable var state: HUDState
-    @FocusState private var isSearchFocused: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("단축키 검색...", text: $state.searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .focused($isSearchFocused)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            if state.isAccessibilityTrusted {
-                shortcutListView
-            } else {
-                permissionPromptView
-            }
-
-            Divider()
-
-            HStack {
-                Text("Esc · ⌘⇧/ · 외부 클릭으로 닫기")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
-        .frame(width: 680, height: 420)
-        .onChange(of: state.focusToken) {
-            isSearchFocused = true
-        }
-    }
-
-    private var permissionPromptView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "lock.shield")
-                .font(.system(size: 28))
-                .foregroundStyle(.secondary)
-            Text("손쉬운 사용 권한이 필요합니다")
-                .font(.headline)
-            Text("시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 KeyLens를 허용해 주세요. 목록에 없으면 + 버튼으로 추가할 수 있습니다.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 460)
-            Button("손쉬운 사용 설정 열기") {
-                MenuShortcutReader.openAccessibilitySettings()
-            }
-            .buttonStyle(.borderedProminent)
-            .padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
-    }
-
-    private var shortcutListView: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(state.targetAppName.isEmpty ? "활성 앱 없음" : state.targetAppName)
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Text("\(state.totalShortcutCount)개 단축키")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            Divider()
-
-            if state.shortcutGroups.isEmpty {
-                Text(state.targetAppName.isEmpty ? "단축키를 읽어올 활성 앱이 없습니다." : "수집된 메뉴 단축키가 없습니다.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(24)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(state.shortcutGroups) { group in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(group.title)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-
-                                ForEach(group.items) { item in
-                                    HStack(spacing: 12) {
-                                        Text(item.title)
-                                            .font(.system(size: 13))
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                        Spacer()
-                                        Text(item.shortcut)
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(16)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 final class HUDPanelController: NSObject, NSWindowDelegate {
     private let state = HUDState()
     private let panel: KeyableHUDPanel
@@ -151,7 +34,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     private var globalClickMonitor: Any?
 
     override init() {
-        let contentRect = NSRect(x: 0, y: 0, width: 680, height: 420)
+        let contentRect = NSRect(x: 0, y: 0, width: 760, height: 460)
         let panel = KeyableHUDPanel(
             contentRect: contentRect,
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -174,7 +57,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         visualEffect.layer?.cornerRadius = 14
         visualEffect.layer?.masksToBounds = true
 
-        let hostingView = NSHostingView(rootView: HUDShellView(state: state))
+        let hostingView = NSHostingView(rootView: HUDView(state: state))
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         visualEffect.addSubview(hostingView)
         NSLayoutConstraint.activate([
@@ -217,16 +100,24 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
 
         if trusted, let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
+            state.targetAppIcon = targetApp.icon
             state.shortcutGroups = MenuShortcutReader.readShortcuts(from: targetApp)
+        } else if let targetApp, targetApp.processIdentifier != currentPID {
+            state.targetAppName = targetApp.localizedName ?? ""
+            state.targetAppIcon = targetApp.icon
+            state.shortcutGroups = []
         } else {
-            state.targetAppName = targetApp?.localizedName ?? ""
+            state.targetAppName = ""
+            state.targetAppIcon = nil
             state.shortcutGroups = []
         }
 
         centerOnActiveScreen()
         panel.makeKeyAndOrderFront(nil)
-        state.focusToken += 1
-        focusSearchField()
+        if trusted {
+            state.focusToken += 1
+            focusSearchField()
+        }
         installEventMonitors()
     }
 

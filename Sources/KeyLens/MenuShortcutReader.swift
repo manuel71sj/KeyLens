@@ -41,7 +41,7 @@ enum MenuShortcutReader {
             var items: [ShortcutItem] = []
             for child in children(of: menuBarItem) {
                 if stringAttribute(kAXRoleAttribute, from: child) == kAXMenuRole {
-                    collectItems(from: child, depth: 0, into: &items)
+                    collectItems(from: child, path: [categoryTitle], depth: 0, into: &items)
                 }
             }
 
@@ -52,7 +52,12 @@ enum MenuShortcutReader {
         return groups
     }
 
-    private static func collectItems(from menu: AXUIElement, depth: Int, into items: inout [ShortcutItem]) {
+    private static func collectItems(
+        from menu: AXUIElement,
+        path: [String],
+        depth: Int,
+        into items: inout [ShortcutItem]
+    ) {
         guard depth <= maxDepth else { return }
 
         for child in children(of: menu) {
@@ -78,14 +83,14 @@ enum MenuShortcutReader {
                     virtualKey: virtualKey,
                     glyph: glyph
                 ) {
-                    items.append(ShortcutItem(title: title, shortcut: shortcut))
+                    items.append(ShortcutItem(title: title, path: path, shortcut: shortcut))
                 }
             }
 
             // Recurse even when the parent item itself has no shortcut so nested submenu items are collected.
             for subchild in children(of: child) {
                 if stringAttribute(kAXRoleAttribute, from: subchild) == kAXMenuRole {
-                    collectItems(from: subchild, depth: depth + 1, into: &items)
+                    collectItems(from: subchild, path: path + [title], depth: depth + 1, into: &items)
                 }
             }
         }

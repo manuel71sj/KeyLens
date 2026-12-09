@@ -1,0 +1,221 @@
+import AppKit
+import SwiftUI
+
+struct HUDView: View {
+    @Bindable var state: HUDState
+    @FocusState private var isSearchFocused: Bool
+
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: 20, alignment: .top),
+        GridItem(.flexible(), spacing: 20, alignment: .top),
+    ]
+
+    var body: some View {
+        let filteredGroups = ShortcutFilter.filter(state.shortcutGroups, query: state.searchText)
+        let filteredCount = filteredGroups.reduce(0) { $0 + $1.items.count }
+
+        VStack(spacing: 0) {
+            headerView(filteredCount: filteredCount)
+
+            Divider()
+
+            if state.isAccessibilityTrusted {
+                contentView(filteredGroups: filteredGroups)
+            } else {
+                permissionPromptView
+            }
+
+            Divider()
+
+            footerView
+        }
+        .frame(width: 760, height: 460)
+        .onChange(of: state.focusToken) {
+            if state.isAccessibilityTrusted {
+                isSearchFocused = true
+            }
+        }
+    }
+
+    private func headerView(filteredCount: Int) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                if let icon = state.targetAppIcon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .frame(width: 24, height: 24)
+                } else {
+                    Image(systemName: "app")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                }
+
+                Text(state.targetAppName.isEmpty ? "KeyLens" : state.targetAppName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+
+                if state.isAccessibilityTrusted {
+                    Text(countBadgeText(filteredCount: filteredCount))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            if state.isAccessibilityTrusted {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("메뉴 이름 또는 단축키 검색 (예: 탭, ⌘T, cmd w)", text: $state.searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14))
+                        .focused($isSearchFocused)
+
+                    if !state.searchText.isEmpty {
+                        Button {
+                            state.searchText = ""
+                            isSearchFocused = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func countBadgeText(filteredCount: Int) -> String {
+        let trimmed = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "단축키 \(state.totalShortcutCount)개"
+        }
+        return "\(filteredCount) / \(state.totalShortcutCount)"
+    }
+
+    @ViewBuilder
+    private func contentView(filteredGroups: [ShortcutGroup]) -> some View {
+        if state.shortcutGroups.isEmpty {
+            emptyStateView(
+                symbol: "command",
+                message: state.targetAppName.isEmpty
+                    ? "단축키를 읽어올 활성 앱이 없습니다."
+                    : "수집된 메뉴 단축키가 없습니다."
+            )
+        } else if filteredGroups.isEmpty {
+            emptyStateView(
+                symbol: "magnifyingglass",
+                message: "'\(state.searchText)'에 일치하는 단축키가 없습니다."
+            )
+        } else {
+            ScrollView {
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
+                    ForEach(filteredGroups) { group in
+                        categorySection(group)
+                    }
+                }
+                .padding(16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func categorySection(_ group: ShortcutGroup) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(group.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Divider()
+
+            ForEach(group.items) { item in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title)
+                            .font(.system(size: 13))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if !item.submenuPath.isEmpty {
+                            Text(item.submenuPath)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(item.shortcut)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func emptyStateView(symbol: String, message: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 24))
+                .foregroundStyle(.tertiary)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+
+    private var permissionPromptView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 28))
+                .foregroundStyle(.secondary)
+            Text("손쉬운 사용 권한이 필요합니다")
+                .font(.headline)
+            Text("시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 KeyLens를 허용해 주세요. 목록에 없으면 + 버튼으로 추가할 수 있습니다.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+            Button("손쉬운 사용 설정 열기") {
+                MenuShortcutReader.openAccessibilitySettings()
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+
+    private var footerView: some View {
+        HStack {
+            Text("Esc · ⌘⇧/ · 외부 클릭으로 닫기")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("조회 전용")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+}
