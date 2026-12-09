@@ -243,7 +243,10 @@ struct HUDView: View {
 
     private func countBadgeText(filteredCount: Int) -> String {
         let trimmed = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasActiveFilter = !trimmed.isEmpty || state.availableOnly || !state.requiredModifiers.isEmpty
+        let hasActiveFilter = !trimmed.isEmpty
+            || state.availableOnly
+            || !state.requiredModifiers.isEmpty
+            || (!state.showHiddenItems && !state.hiddenKeys.isEmpty)
         if !hasActiveFilter {
             return "단축키 \(state.totalShortcutCount)개"
         }
@@ -270,9 +273,13 @@ struct HUDView: View {
                     : "수집된 메뉴 단축키가 없습니다."
             )
         } else if filteredGroups.isEmpty {
+            let trimmed = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let emptyMessage = trimmed.isEmpty
+                ? "현재 필터 조건에 일치하는 단축키가 없습니다."
+                : "'\(trimmed)'에 일치하는 단축키가 없습니다."
             emptyStateView(
                 symbol: "magnifyingglass",
-                message: "'\(state.searchText)'에 일치하는 단축키가 없습니다."
+                message: emptyMessage
             )
         } else {
             ScrollViewReader { proxy in
