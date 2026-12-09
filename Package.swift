@@ -16,5 +16,9 @@ let package = Package(
                 .defaultIsolation(MainActor.self),
             ]
         ),
+        .testTarget(
+            name: "KeyLensTests",
+            dependencies: ["KeyLens"]
+        ),
     ]
 )

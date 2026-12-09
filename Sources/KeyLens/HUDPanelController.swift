@@ -6,6 +6,13 @@ import SwiftUI
 final class HUDState {
     var searchText = ""
     var focusToken = 0
+    var isAccessibilityTrusted = true
+    var targetAppName = ""
+    var shortcutGroups: [ShortcutGroup] = []
+
+    var totalShortcutCount: Int {
+        shortcutGroups.reduce(0) { $0 + $1.items.count }
+    }
 }
 
 private final class KeyableHUDPanel: NSPanel {
@@ -38,15 +45,11 @@ private struct HUDShellView: View {
 
             Divider()
 
-            VStack(spacing: 8) {
-                Text("KeyLens HUD")
-                    .font(.headline)
-                Text("3~4단계에서 활성 앱 단축키 목록과 필터 결과가 표시됩니다.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            if state.isAccessibilityTrusted {
+                shortcutListView
+            } else {
+                permissionPromptView
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(24)
 
             Divider()
 
@@ -63,6 +66,81 @@ private struct HUDShellView: View {
         .onChange(of: state.focusToken) {
             isSearchFocused = true
         }
+    }
+
+    private var permissionPromptView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 28))
+                .foregroundStyle(.secondary)
+            Text("손쉬운 사용 권한이 필요합니다")
+                .font(.headline)
+            Text("시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 KeyLens를 허용해 주세요. 목록에 없으면 + 버튼으로 추가할 수 있습니다.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+            Button("손쉬운 사용 설정 열기") {
+                MenuShortcutReader.openAccessibilitySettings()
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+
+    private var shortcutListView: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(state.targetAppName.isEmpty ? "활성 앱 없음" : state.targetAppName)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(state.totalShortcutCount)개 단축키")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            if state.shortcutGroups.isEmpty {
+                Text(state.targetAppName.isEmpty ? "단축키를 읽어올 활성 앱이 없습니다." : "수집된 메뉴 단축키가 없습니다.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(24)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(state.shortcutGroups) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(group.title)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+
+                                ForEach(group.items) { item in
+                                    HStack(spacing: 12) {
+                                        Text(item.title)
+                                            .font(.system(size: 13))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                        Spacer()
+                                        Text(item.shortcut)
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -130,7 +208,21 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        let targetApp = NSWorkspace.shared.frontmostApplication
+        let trusted = MenuShortcutReader.isAccessibilityTrusted
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+
         state.searchText = ""
+        state.isAccessibilityTrusted = trusted
+
+        if trusted, let targetApp, targetApp.processIdentifier != currentPID {
+            state.targetAppName = targetApp.localizedName ?? ""
+            state.shortcutGroups = MenuShortcutReader.readShortcuts(from: targetApp)
+        } else {
+            state.targetAppName = targetApp?.localizedName ?? ""
+            state.shortcutGroups = []
+        }
+
         centerOnActiveScreen()
         panel.makeKeyAndOrderFront(nil)
         state.focusToken += 1
