@@ -118,4 +118,16 @@ struct ShortcutFilterTests {
         )
         #expect(withOptionShift.flatMap(\.items).map(\.title) == ["스타일 붙여넣기"])
     }
+
+    @Test func excludesHiddenKeys() {
+        let hiddenItem = ShortcutItem(title: "새로운 탭", path: ["파일"], shortcut: "⌘T")
+        let filtered = ShortcutFilter.filter(
+            sampleGroups,
+            query: "",
+            options: FilterOptions(hiddenKeys: [hiddenItem.stableKey])
+        )
+        let titles = filtered.flatMap(\.items).map(\.title)
+        #expect(!titles.contains("새로운 탭"))
+        #expect(titles.contains("탭 닫기"))
+    }
 }

@@ -68,6 +68,9 @@ nonisolated enum ShortcutFilter {
     }
 
     private static func passesOptions(_ item: ShortcutItem, options: FilterOptions) -> Bool {
+        if options.hiddenKeys.contains(item.stableKey) {
+            return false
+        }
         if options.availableOnly && !item.isEnabled {
             return false
         }

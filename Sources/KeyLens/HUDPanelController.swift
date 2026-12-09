@@ -9,12 +9,17 @@ final class HUDState {
     var searchText = ""
     var availableOnly = false
     var requiredModifiers: ShortcutModifiers = []
+    var showHiddenItems = false
+    var hiddenKeys: Set<String> = []
+    var pinnedKeys: [String] = []
+    var frequentKeys: [String] = []
     var selectedItemID: UUID?
     var focusToken = 0
     var isAccessibilityTrusted = true
     var isLoading = false
     var isRefreshing = false
     var targetAppName = ""
+    var targetBundleID = ""
     var targetAppIcon: NSImage?
     var hotKeyDisplay = HotKeyConfig.default.displayString
     var shortcutGroups: [ShortcutGroup] = []
@@ -24,7 +29,28 @@ final class HUDState {
     }
 
     var filterOptions: FilterOptions {
-        FilterOptions(availableOnly: availableOnly, requiredModifiers: requiredModifiers)
+        FilterOptions(
+            availableOnly: availableOnly,
+            requiredModifiers: requiredModifiers,
+            hiddenKeys: showHiddenItems ? [] : hiddenKeys
+        )
+    }
+
+    var pinnedItems: [ShortcutItem] {
+        resolveItems(forStableKeys: pinnedKeys)
+    }
+
+    var frequentItems: [ShortcutItem] {
+        resolveItems(forStableKeys: frequentKeys)
+    }
+
+    private func resolveItems(forStableKeys keys: [String]) -> [ShortcutItem] {
+        guard !keys.isEmpty else { return [] }
+        let itemsByKey = Dictionary(
+            flatFilteredItems.map { ($0.stableKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return keys.compactMap { itemsByKey[$0] }
     }
 
     var filteredGroups: [ShortcutGroup] {
@@ -83,6 +109,8 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
     private static let logger = Logger(subsystem: "com.manuel71.KeyLens", category: "HUD")
     private let state = HUDState()
     private let panel: KeyableHUDPanel
+    private let preferencesStore = ShortcutPreferencesStore()
+    private let coachToast = CoachToastController()
     private var axElementsByID: [UUID: AXUIElement] = [:]
     private var cachedGroupsByPID: [pid_t: [ShortcutGroup]] = [:]
     private var requestToken = 0
@@ -114,7 +142,19 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         visualEffect.layer?.cornerRadius = 14
         visualEffect.layer?.masksToBounds = true
 
-        let hostingView = NSHostingView(rootView: HUDView(state: state))
+        panel.contentView = visualEffect
+        self.panel = panel
+
+        super.init()
+
+        let hostingView = NSHostingView(
+            rootView: HUDView(
+                state: state,
+                onTogglePin: { [weak self] item in self?.togglePin(item) },
+                onToggleHide: { [weak self] item in self?.toggleHide(item) },
+                onUnhideAll: { [weak self] in self?.unhideAll() }
+            )
+        )
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         visualEffect.addSubview(hostingView)
         NSLayoutConstraint.activate([
@@ -123,11 +163,6 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
             hostingView.topAnchor.constraint(equalTo: visualEffect.topAnchor),
             hostingView.bottomAnchor.constraint(equalTo: visualEffect.bottomAnchor),
         ])
-
-        panel.contentView = visualEffect
-        self.panel = panel
-
-        super.init()
 
         panel.delegate = self
         panel.onEscape = { [weak self] in
@@ -163,14 +198,18 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
 
         state.searchText = ""
         state.requiredModifiers = []
+        state.showHiddenItems = false
         state.isAccessibilityTrusted = trusted
         axElementsByID = [:]
 
         var pidToRefresh: pid_t?
         if trusted, let targetApp, targetApp.processIdentifier != currentPID {
             let pid = targetApp.processIdentifier
+            let bundleID = targetApp.bundleIdentifier ?? targetApp.localizedName ?? ""
             state.targetAppName = targetApp.localizedName ?? ""
+            state.targetBundleID = bundleID
             state.targetAppIcon = targetApp.icon
+            syncPreferences(for: bundleID)
             if let cachedGroups = cachedGroupsByPID[pid] {
                 state.shortcutGroups = cachedGroups
                 state.isLoading = false
@@ -182,13 +221,17 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
             pidToRefresh = pid
         } else if let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
+            state.targetBundleID = targetApp.bundleIdentifier ?? ""
             state.targetAppIcon = targetApp.icon
+            syncPreferences(for: "")
             state.shortcutGroups = []
             state.isLoading = false
             state.isRefreshing = false
         } else {
             state.targetAppName = ""
+            state.targetBundleID = ""
             state.targetAppIcon = nil
+            syncPreferences(for: "")
             state.shortcutGroups = []
             state.isLoading = false
             state.isRefreshing = false
@@ -267,13 +310,45 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
             NSSound.beep()
             return
         }
+        let bundleID = state.targetBundleID
         close()
-        DispatchQueue.main.async {
-            if !MenuShortcutReader.performPress(element: element) {
+        DispatchQueue.main.async { [weak self] in
+            if MenuShortcutReader.performPress(element: element) {
+                self?.preferencesStore.recordExecution(stableKey: item.stableKey, bundleID: bundleID)
+                self?.coachToast.show(title: item.title, shortcut: item.shortcut)
+            } else {
                 Self.logger.warning("Failed to perform AXPress for '\(item.title, privacy: .public)'")
                 NSSound.beep()
             }
         }
+    }
+
+    private func syncPreferences(for bundleID: String) {
+        state.hiddenKeys = preferencesStore.hiddenKeys(for: bundleID)
+        state.pinnedKeys = preferencesStore.pinnedKeys(for: bundleID)
+        state.frequentKeys = preferencesStore.frequentKeys(for: bundleID)
+    }
+
+    private func togglePin(_ item: ShortcutItem) {
+        guard !state.targetBundleID.isEmpty else { return }
+        preferencesStore.togglePin(stableKey: item.stableKey, bundleID: state.targetBundleID)
+        syncPreferences(for: state.targetBundleID)
+        state.syncSelection()
+    }
+
+    private func toggleHide(_ item: ShortcutItem) {
+        guard !state.targetBundleID.isEmpty else { return }
+        preferencesStore.toggleHide(stableKey: item.stableKey, bundleID: state.targetBundleID)
+        syncPreferences(for: state.targetBundleID)
+        state.syncSelection()
+    }
+
+    private func unhideAll() {
+        guard !state.targetBundleID.isEmpty else { return }
+        preferencesStore.unhideAll(for: state.targetBundleID)
+        state.showHiddenItems = false
+        syncPreferences(for: state.targetBundleID)
+        state.syncSelection()
     }
 
     private func isComposingMarkedText() -> Bool {

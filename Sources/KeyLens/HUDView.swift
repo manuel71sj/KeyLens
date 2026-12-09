@@ -3,6 +3,9 @@ import SwiftUI
 
 struct HUDView: View {
     @Bindable var state: HUDState
+    var onTogglePin: ((ShortcutItem) -> Void)?
+    var onToggleHide: ((ShortcutItem) -> Void)?
+    var onUnhideAll: (() -> Void)?
     @FocusState private var isSearchFocused: Bool
 
     private let gridColumns = [
@@ -47,6 +50,9 @@ struct HUDView: View {
             state.syncSelection()
         }
         .onChange(of: state.requiredModifiers) {
+            state.syncSelection()
+        }
+        .onChange(of: state.showHiddenItems) {
             state.syncSelection()
         }
     }
@@ -181,6 +187,26 @@ struct HUDView: View {
             }
 
             Spacer()
+
+            if !state.hiddenKeys.isEmpty {
+                Button {
+                    state.showHiddenItems.toggle()
+                } label: {
+                    Text(state.showHiddenItems ? "숨김 가리기" : "숨김 \(state.hiddenKeys.count)개 보기")
+                        .font(.caption)
+                        .foregroundStyle(state.showHiddenItems ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.plain)
+
+                if state.showHiddenItems {
+                    Button("모두 복원") {
+                        onUnhideAll?()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
@@ -222,9 +248,14 @@ struct HUDView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
-                        ForEach(filteredGroups) { group in
-                            categorySection(group)
+                    VStack(alignment: .leading, spacing: 14) {
+                        if state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            highlightedStripView
+                        }
+                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
+                            ForEach(filteredGroups) { group in
+                                categorySection(group)
+                            }
                         }
                     }
                     .padding(16)
@@ -237,6 +268,58 @@ struct HUDView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var highlightedStripView: some View {
+        let pinned = state.pinnedItems
+        let frequent = state.frequentItems
+        if !pinned.isEmpty || !frequent.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("고정 · 자주 찾은 단축키")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pinned) { item in
+                            highlightChip(item, symbol: "pin.fill")
+                        }
+                        ForEach(frequent) { item in
+                            highlightChip(item, symbol: "flame.fill")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func highlightChip(_ item: ShortcutItem, symbol: String) -> some View {
+        let isSelected = state.selectedItemID == item.id
+        return Button {
+            state.selectedItemID = item.id
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.accentColor)
+                Text(item.title)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                Text(item.shortcut)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                isSelected ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private func categorySection(_ group: ShortcutGroup) -> some View {
@@ -305,6 +388,16 @@ struct HUDView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     state.selectedItemID = item.id
+                }
+                .contextMenu {
+                    let isPinned = state.pinnedKeys.contains(item.stableKey)
+                    let isHidden = state.hiddenKeys.contains(item.stableKey)
+                    Button(isPinned ? "핀 해제" : "핀 고정") {
+                        onTogglePin?(item)
+                    }
+                    Button(isHidden ? "숨김 해제" : "이 단축키 숨기기") {
+                        onToggleHide?(item)
+                    }
                 }
             }
         }

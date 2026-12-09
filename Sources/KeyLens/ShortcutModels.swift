@@ -41,6 +41,7 @@ nonisolated struct ShortcutCombo: Hashable, Sendable {
 nonisolated struct FilterOptions: Sendable {
     var availableOnly: Bool = false
     var requiredModifiers: ShortcutModifiers = []
+    var hiddenKeys: Set<String> = []
 }
 
 /// A single shortcut collected from an application's menu bar.
@@ -101,6 +102,11 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
     /// Full menu path including category, intermediate submenus, and item title.
     var fullPath: String {
         (path + [title]).joined(separator: " > ")
+    }
+
+    /// Stable identifier across refreshes for preference storage (pin/hide/counts).
+    var stableKey: String {
+        fullPath
     }
 }
 
