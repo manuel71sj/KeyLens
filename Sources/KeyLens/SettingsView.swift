@@ -1,10 +1,13 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var store: SettingsStore
     @State private var isRecording = false
     @State private var keyMonitor: Any?
+    @State private var extensionStatusMessage: String?
+    @State private var extensionStatusIsError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -56,6 +59,35 @@ struct SettingsView: View {
 
                 if let message = store.launchAtLoginMessage {
                     Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("확장 단축키 (.keyclu)")
+                    .font(.headline)
+
+                HStack(spacing: 10) {
+                    Button(".keyclu 가져오기…") {
+                        importKeyCluFiles()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("확장 폴더 열기") {
+                        openExtensionsFolder()
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                if let status = extensionStatusMessage {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(extensionStatusIsError ? .red : .secondary)
+                } else {
+                    Text("KeyCluExtensions에 없는 앱은 HUD의 '확장 편집'으로 .keyclu 파일을 만들어 추가할 수 있습니다.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -117,6 +149,56 @@ struct SettingsView: View {
         isRecording = false
         if restoreHotKey {
             store.onRecordingStateChanged?(false)
+        }
+    }
+
+    private func importKeyCluFiles() {
+        let panel = NSOpenPanel()
+        panel.title = ".keyclu 확장 파일 가져오기"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        var allowedTypes: [UTType] = [.json]
+        if let keyCluType = UTType(filenameExtension: "keyclu") {
+            allowedTypes.insert(keyCluType, at: 0)
+        }
+        panel.allowedContentTypes = allowedTypes
+
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        var importedCount = 0
+        var lastError: String?
+        for url in panel.urls {
+            do {
+                _ = try LocalKeymapLoader.importKeyCluFile(from: url)
+                importedCount += 1
+            } catch {
+                lastError = "\(url.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+
+        if importedCount > 0, let lastError {
+            extensionStatusIsError = true
+            extensionStatusMessage = "\(importedCount)개 가져옴, 일부 실패 (\(lastError))"
+        } else if importedCount > 0 {
+            extensionStatusIsError = false
+            extensionStatusMessage = "\(importedCount)개 확장 파일을 가져왔습니다."
+        } else if let lastError {
+            extensionStatusIsError = true
+            extensionStatusMessage = "가져오기 실패: \(lastError)"
+        }
+    }
+
+    private func openExtensionsFolder() {
+        let dir = LocalKeymapLoader.extensionsDirectoryURL()
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
+            extensionStatusIsError = false
+            extensionStatusMessage = nil
+        } catch {
+            extensionStatusIsError = true
+            extensionStatusMessage = "확장 폴더를 열 수 없습니다: \(error.localizedDescription)"
         }
     }
 }

@@ -6,6 +6,7 @@ struct HUDView: View {
     var onTogglePin: ((ShortcutItem) -> Void)?
     var onToggleHide: ((ShortcutItem) -> Void)?
     var onUnhideAll: (() -> Void)?
+    var onEditKeyClu: (() -> Void)?
     @FocusState private var isSearchFocused: Bool
 
     private let gridColumns = [
@@ -192,6 +193,24 @@ struct HUDView: View {
 
             Spacer()
 
+            if !state.targetRawBundleID.isEmpty {
+                Button {
+                    onEditKeyClu?()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.badge.plus")
+                            .font(.system(size: 11))
+                        Text("확장 편집")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("현재 앱의 .keyclu 확장 파일을 만들거나 편집합니다.")
+            }
+
             Button {
                 state.showKeyboardMap.toggle()
             } label: {
@@ -266,12 +285,27 @@ struct HUDView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
         } else if state.shortcutGroups.isEmpty {
-            emptyStateView(
-                symbol: "command",
-                message: state.targetAppName.isEmpty
-                    ? "단축키를 읽어올 활성 앱이 없습니다."
-                    : "수집된 메뉴 단축키가 없습니다."
-            )
+            VStack(spacing: 12) {
+                Image(systemName: "command")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.tertiary)
+                Text(
+                    state.targetAppName.isEmpty
+                        ? "단축키를 읽어올 활성 앱이 없습니다."
+                        : "수집된 메뉴 단축키가 없습니다."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                if !state.targetRawBundleID.isEmpty {
+                    Button(".keyclu 확장 파일 만들기") {
+                        onEditKeyClu?()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(24)
         } else if filteredGroups.isEmpty {
             let trimmed = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             let emptyMessage = trimmed.isEmpty

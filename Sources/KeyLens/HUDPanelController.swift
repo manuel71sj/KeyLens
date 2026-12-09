@@ -23,6 +23,7 @@ final class HUDState {
     var isRefreshing = false
     var targetAppName = ""
     var targetBundleID = ""
+    var targetRawBundleID = ""
     var targetAppIcon: NSImage?
     var hotKeyDisplay = HotKeyConfig.default.displayString
     var shortcutGroups: [ShortcutGroup] = []
@@ -158,7 +159,8 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
                 state: state,
                 onTogglePin: { [weak self] item in self?.togglePin(item) },
                 onToggleHide: { [weak self] item in self?.toggleHide(item) },
-                onUnhideAll: { [weak self] in self?.unhideAll() }
+                onUnhideAll: { [weak self] in self?.unhideAll() },
+                onEditKeyClu: { [weak self] in self?.editCurrentAppKeyClu() }
             )
         )
         hostingView.translatesAutoresizingMaskIntoConstraints = false
@@ -218,6 +220,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
             let bundleID = targetApp.bundleIdentifier ?? targetApp.localizedName ?? ""
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetBundleID = bundleID
+            state.targetRawBundleID = rawBundleID
             state.targetAppIcon = targetApp.icon
             syncPreferences(for: bundleID)
             let cachedMenu = cachedMenuGroupsByPID[pid]
@@ -239,6 +242,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         } else if let targetApp, targetApp.processIdentifier != currentPID {
             state.targetAppName = targetApp.localizedName ?? ""
             state.targetBundleID = targetApp.bundleIdentifier ?? ""
+            state.targetRawBundleID = targetApp.bundleIdentifier ?? ""
             state.targetAppIcon = targetApp.icon
             syncPreferences(for: "")
             state.shortcutGroups = []
@@ -247,6 +251,7 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         } else {
             state.targetAppName = ""
             state.targetBundleID = ""
+            state.targetRawBundleID = ""
             state.targetAppIcon = nil
             syncPreferences(for: "")
             state.shortcutGroups = []
@@ -407,6 +412,44 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         state.syncSelection()
     }
 
+    private func editCurrentAppKeyClu() {
+        let bundleID = state.targetRawBundleID
+        let appName = state.targetAppName
+        guard !bundleID.isEmpty else { return }
+
+        do {
+            let fileURL = try LocalKeymapLoader.ensureKeyCluTemplate(
+                forBundleID: bundleID,
+                appName: appName
+            )
+            cachedLocalGroupsByBundleID.removeValue(forKey: bundleID)
+            close()
+            Self.openKeyCluFileInEditor(fileURL)
+        } catch {
+            showFeedback("확장 파일 생성 실패: \(error.localizedDescription)")
+        }
+    }
+
+    private static func openKeyCluFileInEditor(_ fileURL: URL) {
+        let workspace = NSWorkspace.shared
+        if workspace.urlForApplication(toOpen: fileURL) != nil, workspace.open(fileURL) {
+            return
+        }
+        let textEditURL = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        if FileManager.default.fileExists(atPath: textEditURL.path) {
+            let config = NSWorkspace.OpenConfiguration()
+            workspace.open([fileURL], withApplicationAt: textEditURL, configuration: config) { _, error in
+                if error != nil {
+                    DispatchQueue.main.async {
+                        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                    }
+                }
+            }
+            return
+        }
+        workspace.activateFileViewerSelecting([fileURL])
+    }
+
     private func isComposingMarkedText() -> Bool {
         guard let textView = panel.firstResponder as? NSTextView else {
             return false
@@ -433,13 +476,17 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(markdown, forType: .string)
 
+        showFeedback("Markdown 표 복사됨")
+    }
+
+    private func showFeedback(_ message: String) {
         copyFeedbackWorkItem?.cancel()
-        state.copyFeedbackMessage = "Markdown 표 복사됨"
+        state.copyFeedbackMessage = message
         let workItem = DispatchWorkItem { [weak self] in
             self?.state.copyFeedbackMessage = nil
         }
         copyFeedbackWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: workItem)
     }
 
     private func clearCopyFeedback() {

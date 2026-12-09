@@ -82,6 +82,23 @@ nonisolated final class LocalKeymapLoader: Sendable {
         "close_bracket": "]",
     ]
 
+    enum KeyCluFileError: LocalizedError, Sendable {
+        case invalidBundleID
+        case invalidFormat
+        case fileAlreadyExists(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidBundleID:
+                return "앱 번들 ID를 확인할 수 없습니다."
+            case .invalidFormat:
+                return "유효한 .keyclu JSON 형식이 아닙니다."
+            case .fileAlreadyExists(let filename):
+                return "이미 같은 이름의 확장 파일(\(filename))이 존재합니다."
+            }
+        }
+    }
+
     private struct KeyCluSyncState: Codable {
         var checkedBundleIDs: Set<String> = []
     }
@@ -109,8 +126,8 @@ nonisolated final class LocalKeymapLoader: Sendable {
             return false
         }
 
-        let extensionsDir = home.appendingPathComponent("Library/Application Support/KeyLens/extensions")
-        let targetFile = extensionsDir.appendingPathComponent("\(Self.sanitizedFilename(bundleID)).keyclu")
+        let extensionsDir = Self.extensionsDirectoryURL(homeDirectory: home)
+        let targetFile = Self.keyCluFileURL(forBundleID: bundleID, homeDirectory: home)
         if FileManager.default.fileExists(atPath: targetFile.path) {
             markBundleChecked(bundleID, syncFileURL: syncFileURL)
             return false
@@ -135,6 +152,95 @@ nonisolated final class LocalKeymapLoader: Sendable {
             markBundleChecked(bundleID, syncFileURL: syncFileURL)
         }
         return false
+    }
+
+    /// Returns the directory where `.keyclu` extension files are stored.
+    static func extensionsDirectoryURL(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        homeDirectory.appendingPathComponent("Library/Application Support/KeyLens/extensions", isDirectory: true)
+    }
+
+    /// Returns the default `.keyclu` file path for a given bundle identifier.
+    static func keyCluFileURL(
+        forBundleID bundleID: String,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        extensionsDirectoryURL(homeDirectory: homeDirectory)
+            .appendingPathComponent("\(sanitizedFilename(bundleID)).keyclu")
+    }
+
+    /// Creates a starter `.keyclu` template for the given bundle ID if one does not already exist,
+    /// preserving any existing file intact.
+    static func ensureKeyCluTemplate(
+        forBundleID bundleID: String,
+        appName: String? = nil,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws -> URL {
+        let trimmedBundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBundleID.isEmpty else {
+            throw KeyCluFileError.invalidBundleID
+        }
+
+        let dir = extensionsDirectoryURL(homeDirectory: homeDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let targetURL = keyCluFileURL(forBundleID: trimmedBundleID, homeDirectory: homeDirectory)
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            return targetURL
+        }
+
+        let trimmedAppName = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let groupTitle = trimmedAppName.isEmpty ? "커스텀" : "\(trimmedAppName) 커스텀"
+        let template: [String: Any] = [
+            trimmedBundleID: [
+                groupTitle: [
+                    ["예시 단축키", ["cmd", "shift"], "k"]
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: template, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: targetURL, options: .atomic)
+        return targetURL
+    }
+
+    /// Validates and copies an external `.keyclu` file into the KeyLens extensions directory.
+    static func importKeyCluFile(
+        from sourceURL: URL,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws -> URL {
+        let data = try Data(contentsOf: sourceURL)
+        guard let raw = try? JSONSerialization.jsonObject(with: data),
+              let root = raw as? [String: Any],
+              let firstBundleID = validKeyCluBundleIDs(in: root, data: data).first else {
+            throw KeyCluFileError.invalidFormat
+        }
+
+        let dir = extensionsDirectoryURL(homeDirectory: homeDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let rawStem = sourceURL.deletingPathExtension().lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = rawStem.isEmpty ? firstBundleID : rawStem
+        let targetURL = dir.appendingPathComponent("\(sanitizedFilename(baseName)).keyclu")
+
+        if sourceURL.standardizedFileURL == targetURL.standardizedFileURL {
+            return targetURL
+        }
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            throw KeyCluFileError.fileAlreadyExists(targetURL.lastPathComponent)
+        }
+
+        try data.write(to: targetURL, options: .atomic)
+        return targetURL
+    }
+
+    private static func validKeyCluBundleIDs(in root: [String: Any], data: Data) -> [String] {
+        root.keys.sorted().filter { key in
+            let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            return !parseKeyCluExtension(data, bundleID: key).isEmpty
+        }
     }
 
     /// Loads local keymap and `.keyclu` extension shortcut groups for the given bundle identifier.
@@ -677,7 +783,7 @@ nonisolated final class LocalKeymapLoader: Sendable {
     }
 
     private static func keyCluExtensionURLs(homeDirectory: URL) -> [URL] {
-        let dir = homeDirectory.appendingPathComponent("Library/Application Support/KeyLens/extensions")
+        let dir = extensionsDirectoryURL(homeDirectory: homeDirectory)
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: [.isRegularFileKey],

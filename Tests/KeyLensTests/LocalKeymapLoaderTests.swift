@@ -159,4 +159,82 @@ struct LocalKeymapLoaderTests {
         #expect(groups[0].items[1].title == "Show/Hide dot files")
         #expect(groups[0].items[1].shortcut == "⇧⌘.")
     }
+
+    @Test func ensureKeyCluTemplateCreatesParseableFileAndPreservesExisting() throws {
+        let tempHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KeyLensTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let createdURL = try LocalKeymapLoader.ensureKeyCluTemplate(
+            forBundleID: "com.example.customapp",
+            appName: "CustomApp",
+            homeDirectory: tempHome
+        )
+        #expect(FileManager.default.fileExists(atPath: createdURL.path))
+        #expect(createdURL.lastPathComponent == "com.example.customapp.keyclu")
+
+        let data = try Data(contentsOf: createdURL)
+        let groups = LocalKeymapLoader.parseKeyCluExtension(data, bundleID: "com.example.customapp")
+        #expect(groups.count == 1)
+        #expect(groups[0].title == "CustomApp 커스텀")
+        #expect(groups[0].items.count == 1)
+        #expect(groups[0].items[0].shortcut == "⇧⌘K")
+
+        // Calling again must preserve user edits.
+        let customContent = Data("{\"com.example.customapp\":{\"Mine\":[[\"Run\",[\"cmd\"],\"r\"]]}}".utf8)
+        try customContent.write(to: createdURL)
+
+        let existingURL = try LocalKeymapLoader.ensureKeyCluTemplate(
+            forBundleID: "com.example.customapp",
+            appName: "CustomApp",
+            homeDirectory: tempHome
+        )
+        #expect(existingURL == createdURL)
+        #expect(try Data(contentsOf: existingURL) == customContent)
+    }
+
+    @Test func importKeyCluFileCopiesValidFileAndRejectsInvalidJSON() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KeyLensImportTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+
+        let sourceValid = tempRoot.appendingPathComponent("my-app.json")
+        let validJSON = """
+        {
+          "com.example.imported": {
+            "Actions": [
+              ["Search", ["cmd"], "k"]
+            ]
+          }
+        }
+        """
+        try Data(validJSON.utf8).write(to: sourceValid)
+
+        let importedURL = try LocalKeymapLoader.importKeyCluFile(from: sourceValid, homeDirectory: tempRoot)
+        #expect(importedURL.lastPathComponent == "my-app.keyclu")
+        let groups = LocalKeymapLoader.parseKeyCluExtension(
+            try Data(contentsOf: importedURL),
+            bundleID: "com.example.imported"
+        )
+        #expect(groups.count == 1)
+        #expect(groups[0].items[0].shortcut == "⌘K")
+
+        let sourceInvalid = tempRoot.appendingPathComponent("broken.keyclu")
+        try Data("{ invalid json".utf8).write(to: sourceInvalid)
+        #expect(throws: LocalKeymapLoader.KeyCluFileError.self) {
+            try LocalKeymapLoader.importKeyCluFile(from: sourceInvalid, homeDirectory: tempRoot)
+        }
+
+        let sourceUnparseable = tempRoot.appendingPathComponent("empty-shortcuts.keyclu")
+        try Data("{\"com.example.empty\":{\"Actions\":[[\"Search\"]]}}".utf8).write(to: sourceUnparseable)
+        #expect(throws: LocalKeymapLoader.KeyCluFileError.self) {
+            try LocalKeymapLoader.importKeyCluFile(from: sourceUnparseable, homeDirectory: tempRoot)
+        }
+
+        // Importing a file with the same name must not overwrite the existing extension.
+        #expect(throws: LocalKeymapLoader.KeyCluFileError.self) {
+            try LocalKeymapLoader.importKeyCluFile(from: sourceValid, homeDirectory: tempRoot)
+        }
+    }
 }
