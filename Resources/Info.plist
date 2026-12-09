@@ -8,6 +8,8 @@
     <string>KeyLens</string>
     <key>CFBundleExecutable</key>
     <string>KeyLens</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.manuel71.KeyLens</string>
     <key>CFBundleInfoDictionaryVersion</key>
