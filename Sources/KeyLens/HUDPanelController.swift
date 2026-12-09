@@ -207,12 +207,13 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         if let pidToRefresh {
             activeCollectionTask = Task.detached(priority: .userInitiated) { [weak self] in
                 let result = MenuShortcutReader.readShortcuts(forPID: pidToRefresh)
+                let systemShortcuts = SystemShortcutReader.loadSystemShortcuts()
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.requestToken == token, self.isVisible else {
                         return
                     }
-                    self.applyCollectionResult(result, forPID: pidToRefresh)
+                    self.applyCollectionResult(result, systemShortcuts: systemShortcuts, forPID: pidToRefresh)
                 }
             }
         }
@@ -230,14 +231,22 @@ final class HUDPanelController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
     }
 
-    private func applyCollectionResult(_ result: MenuCollectionResult, forPID pid: pid_t) {
+    private func applyCollectionResult(
+        _ result: MenuCollectionResult,
+        systemShortcuts: [ShortcutCombo: String],
+        forPID pid: pid_t
+    ) {
         state.isLoading = false
         state.isRefreshing = false
         guard result.isComplete else { return }
 
+        let annotatedGroups = SystemShortcutReader.annotateConflicts(
+            result.groups,
+            systemShortcuts: systemShortcuts
+        )
         let previousSelected = state.selectedItem.map { ($0.fullPath, $0.shortcut) }
-        cachedGroupsByPID[pid] = result.groups
-        state.shortcutGroups = result.groups
+        cachedGroupsByPID[pid] = annotatedGroups
+        state.shortcutGroups = annotatedGroups
         axElementsByID = result.elementsByID
 
         if let previousSelected,

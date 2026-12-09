@@ -26,6 +26,17 @@ nonisolated struct ShortcutModifiers: OptionSet, Hashable, Sendable {
     }
 }
 
+/// Normalized modifier+key pair for conflict lookup and keyboard slot analysis.
+nonisolated struct ShortcutCombo: Hashable, Sendable {
+    let modifiers: ShortcutModifiers
+    let keyLabel: String
+
+    init(modifiers: ShortcutModifiers, keyLabel: String) {
+        self.modifiers = modifiers
+        self.keyLabel = keyLabel.uppercased()
+    }
+}
+
 /// Filtering options applied alongside the text query in `ShortcutFilter`.
 nonisolated struct FilterOptions: Sendable {
     var availableOnly: Bool = false
@@ -41,6 +52,7 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
     let modifiers: ShortcutModifiers
     let keyLabel: String
     let isEnabled: Bool
+    let conflictDescription: String?
 
     init(
         id: UUID = UUID(),
@@ -49,7 +61,8 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
         shortcut: String,
         modifiers: ShortcutModifiers? = nil,
         keyLabel: String? = nil,
-        isEnabled: Bool = true
+        isEnabled: Bool = true,
+        conflictDescription: String? = nil
     ) {
         let parsed = ShortcutFormatter.parseShortcut(shortcut)
         self.id = id
@@ -59,6 +72,24 @@ nonisolated struct ShortcutItem: Identifiable, Sendable {
         self.modifiers = modifiers ?? parsed.modifiers
         self.keyLabel = keyLabel ?? parsed.keyLabel
         self.isEnabled = isEnabled
+        self.conflictDescription = conflictDescription
+    }
+
+    var normalizedCombo: ShortcutCombo {
+        ShortcutCombo(modifiers: modifiers, keyLabel: keyLabel)
+    }
+
+    func withConflict(_ description: String?) -> ShortcutItem {
+        ShortcutItem(
+            id: id,
+            title: title,
+            path: path,
+            shortcut: shortcut,
+            modifiers: modifiers,
+            keyLabel: keyLabel,
+            isEnabled: isEnabled,
+            conflictDescription: description
+        )
     }
 
     /// Submenu path beneath the top-level menu category (excluding the category title itself).

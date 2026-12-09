@@ -266,6 +266,21 @@ struct HUDView: View {
 
                     Spacer(minLength: 8)
 
+                    if let conflict = item.conflictDescription {
+                        HStack(spacing: 3) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 9))
+                            Text(conflict)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(.orange.opacity(0.14), in: Capsule())
+                        .help("macOS 시스템 단축키(\(conflict))와 충돌합니다.")
+                    }
+
                     Text(item.shortcut)
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .padding(.horizontal, 6)
